@@ -21,7 +21,12 @@ public class CaptureTests {
         List<CaptureTestSpec> specs = new RegexTestSpecParser().readCaptureTests();
         List<String> failures = new ArrayList<>();
         for (var spec : specs) {
-            var javaPattern = java.util.regex.Pattern.compile(spec.pattern, spec.flags != null ? spec.flags.flags : 0);
+            int flags = spec.flags != null ? spec.flags.flags : 0;
+            if ((flags & Pattern.LEFTMOST_LONGEST) == Pattern.LEFTMOST_LONGEST) {
+                // java.util.regex has no leftmost-longest mode; these rows are checked against Needle.
+                continue;
+            }
+            var javaPattern = java.util.regex.Pattern.compile(spec.pattern, flags);
             var javaMatcher = javaPattern.matcher(spec.target);
             assertTrue(javaMatcher.find());
 

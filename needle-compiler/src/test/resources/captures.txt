@@ -55,3 +55,146 @@
 (A){2}              AA              0        2                   [A]
 (A){3}              AAA             0        3                   [A]
 (AB){2}             ABAB            0        4                   [AB]
+# leftmost longest (RE2/Go) captures
+(a*)*               aaa             0        3       800000      ['aaa']
+(a*)*               b               0        0       800000      ['']
+(a*)*               ''              0        0       800000      ['']
+(a*)+               aaa             0        3       800000      ['aaa']
+(a*)+               ab              0        1       800000      ['a']
+(a*)+               ''              0        0       800000      ['']
+(a|aa)*             aaaa            0        4       800000      ['a']
+(aa|a)*             aaaa            0        4       800000      ['aa']
+(A|AA)(AA|A)        AAA             0        3       800000      ['A','AA']
+(A|AA)(A|AA)        AAAA            0        4       800000      ['AA','AA']
+(sam|samwise)(sam)  samwisesam      0        10      800000      ['samwise','sam']
+((a)*)*             aaa             0        3       800000      ['aaa','a']
+((a|b)*)+           ab              0        2       800000      ['ab','b']
+(a*|b)*             ab              0        2       800000      ['b']
+(a*b*)*             ab              0        2       800000      ['ab']
+(AAA|AAAA)*         AAAAAAA         0        7       800000      ['AAAA']
+(A){0,2}            AA              0        2       800000      ['A']
+(a{1,2})(a{1,2})    aaa             0        3       800000      ['aa','a']
+(a|b)?              ''              0        0       800000      [null]
+(a|b)?              a               0        1       800000      ['a']
+(a|ab)(c|bc)        abc             0        3       800000      ['a','bc']
+((a*)|(a*))*        aaa             0        3       800000      ['aaa','aaa',null]
+
+# RE2/Go leaves a nullable alternative unset when it only participated in an
+# earlier empty iteration (glibc reports it as the empty string here)
+((a*)|(b*))*        b               0        1       800000      ['b',null,'b']
+((a*)|(b*))*        bb              0        2       800000      ['bb',null,'bb']
+
+# exact counted repetitions capture the last iteration (JDK semantics)
+(a){2}              aa              0        2                   [a]
+(a){3}              aaa             0        3                   [a]
+(ab){2}             abab            0        4                   [ab]
+
+# Synthetic cases derived from Snort 3 community PCRE rules
+\.(do|jar)          index.do        5        8       2           [do]
+path=(https?|ftps?|php) path=https  0        10      2           [https]
+/board\.php\?(m=[0-9A-F]{0,12}&)?(v=([abcef]|\d+\.\d+)) /board.php?v=1.23 0 17 [null,v=1.23,1.23]
+/www/(%[A-F0-9]{2}){5,}/00 /www/%AA%BB%CC%DD%EE/00 0 23         [%EE]
+\x2fpser\x3f[A-F0-9]{3,84}(BBZ|BBY) /pser?ABCDBBZ 0 13           [BBZ]
+/elections\.php\?([a-z0-9]+\x3d\d{1,3}\&){9}[a-z0-9]+\x3d\d{1,3} /elections.php?a=1&a=1&a=1&a=1&a=1&a=1&a=1&a=1&a=1&a=1 0 54 [a=1&]
+/f/1\d{9}/\d{9,10}(/\d)+ /f/1123456789/123456789/1/2 0 27       [/2]
+\.php\?mac\x3d([a-f0-9]{2}\x3a){5}[a-f0-9]{2} .php?mac=aa:bb:cc:dd:ee:ff 0 26 [ee:]
+
+# repeated and adjacent delimiters must resolve to each group's own occurrence
+(\d+)-(\d+)-\d+     1-2-3      0 5     [1,2]
+(\d+)-(\d+)-(\d+)   1-2-3      0 5     [1,2,3]
+(a)(b)              ab         0 2     [a,b]
+((a)(b))            ab         0 2     [ab,a,b]
+a-(\d+)-b           a-12-b     0 6     [12]
+(\d+)-(\d+)         12-34      0 5     [12,34]
+
+# multi-character delimiters, leading-literal starts, and optional presence
+(a)bc(d)                                                 abcd                       0 4   [a,d]
+(ab)?(cd)                                                abcd                       0 4   [ab,cd]
+(ab)?(cd)                                                cd                         0 2   [null,cd]
+/board\.php\?(m=[0-9A-F]{0,12}&)?(v=([abcef]|\d+\.\d+))  /board.php?v=1.23          0 17  [null,v=1.23,1.23]
+/board\.php\?(m=[0-9A-F]{0,12}&)?(v=([abcef]|\d+\.\d+))  /board.php?m=ABC&v=1.23    0 23  [m=ABC&,v=1.23,1.23]
+
+# last iteration of an exact counted repetition with a variable-length, delimited body
+/elections\.php\?([a-z0-9]+\x3d\d{1,3}\&){9}[a-z0-9]+\x3d\d{1,3}  /elections.php?a=1&a=1&a=1&a=1&a=1&a=1&a=1&a=1&a=1&a=1  0 54  [a=1&]
+/elections\.php\?([a-z0-9]+\x3d\d{1,3}\&){9}[a-z0-9]+\x3d\d{1,3}  /elections.php?abc=123&abc=123&abc=123&abc=123&abc=123&abc=123&abc=123&abc=123&abc=123&zz=9  0 91  [abc=123&]
+
+# zero-count repetitions: the body is unreachable and every group is unset
+(a{1,2}b){0,0}      ab      0 0     [null]
+(a{3,5}b){0,0}      aab     0 0     [null]
+(ab){0,0}           ab      0 0     [null]
+(a{3}b){0,0}        aaa     0 0     [null]
+
+# Nested groups keep their most recent successful capture across iterations (other model's corpus)
+((AB)+)A            ABABABA         0 7     [ABABAB,AB]
+(a(b)?)+            aba             0 3     [a,b]
+(?:(a)|(b))+        abab            0 4     [a,b]
+(a){0}(b)           b               0 1     [null,b]
+((?:a)|(ab))(b?)    ab              0 2     [a,null,b]
+((a)|(ab))c         abc             0 3     [ab,null,ab]
+((A)?B)+            ABBB            0 4     [B,A]
+
+# Fixed prefixes and suffixes place the variable middle field
+(ab)([a-z]+)(xy)                !abhelloxy.    1 10    [ab,hello,xy]
+(ab)([a-z]*)(xy)                !abxy.         1 5     [ab,'',xy]
+(ab)([a-z]+)(XY)                !ABmixxy.      1 8  2  [AB,mix,xy]
+
+# Literals and disjoint character classes separate variable fields
+([a-z]+)::([0-9]+)              !ab::123.      1 8     [ab,123]
+([a-z]+)([0-9]+)([a-z]+)        !ab123cde.     1 9     [ab,123,cde]
+([a-z]+)Z([0-9]+)               !aBz123.       1 7  2  [aB,123]
+
+# Greedy fields may contain the separator; the middle field must consume at least one character
+([a-z/]*)/([a-z/]+)/([a-z/]*)   !a/b/c/d/e?    1 10    [a/b/c,d,e]
+([a-z/]*)/([a-z/]+)/([a-z/]*)   !x/a/b//?      1 8     [x/a,b/,'']
+([a-z/]*)/([a-z/]+)/([a-z/]*)   !////?         1 5     [/,/,'']
+([a-z]+)::([a-z:]+)::([a-z]+)   !a::b:::cd.    1 10    [a,b:,cd]
+
+# Disjoint alphabets pin a boundary between parts of a concatenation
+(A*)(B*)(C*)D       AAABBBCCCD       0   10   [AAA,BBB,CCC]
+(\w+)-(.+)-(\d+)    abc-def-123      0   11   [abc,def,123]
+(\w+)-(.+)-(\d+)    abc-def-ghi-123  0   15   [abc,def-ghi,123]
+# A nullable loop takes one empty final iteration; its captures win
+((a*)|(a*))*        aaaa             0   4    ['','',null]
+
+# Fixed-length alternation branches of differing length are distinguished by the match length
+([Ss]herlock)|([Hh]olmes)   Sherlock   0  8   [Sherlock,null]
+([Ss]herlock)|([Hh]olmes)   Holmes     0  6   [null,Holmes]
+
+# Unbounded character fields whose delimiters may also occur inside a field
+(.*)-(.*)           a-b-c       0  5   [a-b,c]
+(.*)-(.*)           a-b-c-d     0  7   [a-b-c,d]
+(\w+)-(.+)-(\d+)    a-b-c-12    0  8   [a,b-c,12]
+([a-z]+)::([a-z]+)  ab::cd      0  6   [ab,cd]
+
+# A group inside a loop keeps the capture from the last iteration that set it
+((a)|(b))+          aab          0  3   [b,a,b]
+((a)|(b))+          ba           0  2   [a,a,b]
+((a)|(b))+          aaaa         0  4   [a,a,null]
+((a)|(b))+          aba          0  3   [a,a,b]
+
+# A greedy part that may contain the delimiter: the group ends at its last occurrence
+(a.*)-(\w+)       ab-cd-ef     0  8   [ab-cd,ef]
+(a.*)-(\d+)       ab-12-34     0  8   [ab-12,34]
+
+# Catalog examples: one row per capture-resolution.tsv pattern
+(Sherlock|Holmes)\s+(\w+) 'Holmes Watson' 0 13 ['Holmes','Watson']
+(Sherlock|Holmes)\s+(\w+) 'Sherlock Irene' 0 14 ['Sherlock','Irene']
+((ab)+) abab 0 4 ['abab','ab']
+((ab)+) ababab 0 6 ['ababab','ab']
+(a+)-([a-z]*) aaa-bbb 0 7 ['aaa','bbb']
+(a+)-([a-z]*) aaa- 0 4 ['aaa','']
+(a|bb|ccc)d cccd 0 4 ['ccc']
+(a|bb|ccc)d bbd 0 3 ['bb']
+X(A*)(B*)(C*) XAABBCC 0 7 ['AA','BB','CC']
+X(A*)(B*)(C*) X 0 1 ['','','']
+(abc)(a*)(b*) abcaabb 0 7 ['abc','aa','bb']
+(abc)(a*)(b*) abc 0 3 ['abc','','']
+(x)(\w+)?(y) xzy 0 3 ['x','z','y']
+(x)(\w+)?(y) xy 0 2 ['x',null,'y']
+(?:(a)|(b))(c) ac 0 2 ['a',null,'c']
+(?:(a)|(b))(c) bc 0 2 [null,'b','c']
+(.*)-(\d+) ab-12 0 5 ['ab','12']
+(.*)-(\d+) a-b-34 0 6 ['a-b','34']
+([a-z]+)/([a-z/]+)/([a-z/]*) a/b/c 0 5 ['a','b','c']
+([a-z]+)/([a-z/]+)/([a-z/]*) a/b/c/d 0 7 ['a','b/c','d']
+(ab)(cd) abcd 0 4 ['ab','cd']
