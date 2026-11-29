@@ -22,7 +22,8 @@ public interface Pattern {
 
     /**
      * By default, trying to find the regex (sam|samwise) in the string "samwise" will find "sam" but with the leftmost
-     * longest flag, it will match "samwise".
+     * longest flag, it will match "samwise". Capturing groups are disambiguated with leftmost-longest priorities, following RE2/Go's
+     * {@code Longest} mode.
      *
      * The default behavior of not setting this flag (aka "leftmost first") matches the JDK implementation.
      */

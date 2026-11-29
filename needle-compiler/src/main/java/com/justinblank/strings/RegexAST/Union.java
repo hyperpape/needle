@@ -21,6 +21,11 @@ public class Union extends Node {
         this.withPriority = withPriority;
     }
 
+    @Override
+    public int countCaptures() {
+        return Math.max(left.countCaptures(), right.countCaptures());
+    }
+
     public int minLength() {
         return Math.min(left.minLength(), right.minLength());
     }

@@ -898,6 +898,23 @@ public class DFACompilerTest {
         assertEquals(5, matcher.end());
     }
 
+    @Test
+    void zeroCountRepetitionCompiles() {
+        // The body of a {0,0} repetition is unreachable, but its interior still reaches the offset analysis with an
+        // impossible end. That used to yield a negative distance equal to CapturePolicy.UNSPECIFIED, which
+        // subtractOffsets then rejected.
+        String[] regexes = {
+                "(a{1,2}b){0,0}",
+                "(a{3,5}b){0,0}",
+                "([B-e]{3,5}[.-}]){0,0}",
+                "(a{1,2}b){0,0}c",
+        };
+        int index = 0;
+        for (String regex : regexes) {
+            DFACompiler.compile(regex, "ZeroCount" + index++);
+        }
+    }
+
     /**
      * The backwards scan has to use the reversed DFA's own byte classes. Characters that are equivalent in the
      * forward search DFA can have different transitions in the reversed DFA, and merging them makes the reversed
@@ -921,5 +938,15 @@ public class DFACompilerTest {
             assertEquals(jdk.start(), needle.start(), c[0] + " on " + c[1] + " start");
             assertEquals(jdk.end(), needle.end(), c[0] + " on " + c[1] + " end");
         }
+    }
+
+    @Test
+    void dotDoesNotMatchNewlineWithoutDotall() {
+        var pattern = DFACompiler.compile(".*", "aDotStarWithoutDOTALL");
+        assertTrue(pattern.matcher("abc").matches());
+        assertFalse(pattern.matcher("a\nb").matches());
+        assertFalse(pattern.matcher("a\rb").matches());
+        // \uFFFF is an ordinary character that '.' matches
+        assertTrue(pattern.matcher("a\uFFFFb").matches());
     }
 }

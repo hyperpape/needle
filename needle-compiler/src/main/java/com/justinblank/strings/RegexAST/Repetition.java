@@ -14,6 +14,11 @@ public class Repetition extends Node {
         this.node = node;
     }
 
+    @Override
+    public int countCaptures() {
+        return node.countCaptures();
+    }
+
     public int minLength() {
         return 0;
     }

@@ -7,7 +7,11 @@ import com.justinblank.classcompiler.Method;
 import com.justinblank.classloader.MyClassLoader;
 import com.justinblank.strings.RegexAST.LengthFilter;
 import com.justinblank.strings.RegexAST.Node;
-import org.objectweb.asm.Opcodes;
+import com.justinblank.strings.RegexAST.CaptureNode;
+import com.justinblank.strings.RegexAST.Concatenation;
+import com.justinblank.strings.RegexAST.CountedRepetition;
+import com.justinblank.strings.RegexAST.Repetition;
+import com.justinblank.strings.RegexAST.Union;
 
 import java.util.*;
 
@@ -66,6 +70,16 @@ public class DFACompiler {
         LengthFilter lengthFilter = node.lengthFilter().orElse(null);
 
         boolean leftmostLongest = (options.flags & Pattern.LEFTMOST_LONGEST) == Pattern.LEFTMOST_LONGEST;
+
+        int groupCount = node.countCaptures();
+        int[] captureProgram = null;
+        if (groupCount > 0) {
+            RegexInstr[] captureInstrs = leftmostLongest
+                    ? RegexInstrBuilder.createLeftmostLongestTaggedNFA(node)
+                    : RegexInstrBuilder.createTaggedNFA(node);
+            captureProgram = CaptureProgramCodec.encode(captureInstrs);
+        }
+
         NFA forwardNFA = new NFA(RegexInstrBuilder.createNFA(node, leftmostLongest));
         NFA reversedNFA = new NFA(RegexInstrBuilder.createNFA(node.reversed(), leftmostLongest));
 
@@ -102,7 +116,8 @@ public class DFACompiler {
                 && !dfa.backwardsMatchFromSuffixCanMissEarlierMatches()) {
             relaxedSuffixFindMethodSpec = new FindMethodSpec(dfaReversedSearch, FindMethodSpec.RELAXED_SUFFIX_SEARCH, false, factorization, CharacterDistribution.DEFAULT);
         }
-        return new DFAs(forwardFindMethodSpec, reversedFindMethodSpec, containedInFindMethodSpec, dfaSearchFindMethodSpec, suffixSearchFindMethodSpec, relaxedSuffixFindMethodSpec, factorization, lengthFilter);
+        return new DFAs(forwardFindMethodSpec, reversedFindMethodSpec, containedInFindMethodSpec, dfaSearchFindMethodSpec, suffixSearchFindMethodSpec, relaxedSuffixFindMethodSpec, factorization, lengthFilter,
+                groupCount, captureProgram, leftmostLongest);
     }
 
     private static void checkForOverLongDFAs(List<DFA> dfas) {
@@ -136,11 +151,12 @@ public class DFACompiler {
                 .operate(DUP)
                 .readVar(1, "Ljava/lang/String;")
                 .call("<init>", name, "(Ljava/lang/String;)V", true)
-                .addReturn(Opcodes.ARETURN);
+                .addReturn(ARETURN);
 
         ClassCompiler compiler = new ClassCompiler(builder);
         return (Class<? extends Pattern>) MyClassLoader.getInstance().loadClass("Pattern" + name, compiler.writeClassAsBytes());
     }
+
 
     static class DFAs {
         final FindMethodSpec forwardFindMethodSpec;
@@ -154,10 +170,15 @@ public class DFACompiler {
         final Factorization factorization;
         final LengthFilter lengthFilter;
         final Map<Integer, Offset> forwardOffsets;
+        final int groupCount;
+        /** Encoded tagged program used when captures need simulation, else null. */
+        final int[] captureProgram;
+        final boolean leftmostLongest;
 
         DFAs(FindMethodSpec forwardFindMethodSpec, FindMethodSpec reversedFindMethodSpec, FindMethodSpec containedInFindMethodSpec,
              FindMethodSpec dfaSearchFindMethodSpec, FindMethodSpec suffixSearchFindMethodSpec,
-             FindMethodSpec relaxedSuffixFindMethodSpec, Factorization factorization, LengthFilter lengthFilter) {
+             FindMethodSpec relaxedSuffixFindMethodSpec, Factorization factorization, LengthFilter lengthFilter,
+             int groupCount, int[] captureProgram, boolean leftmostLongest) {
             this.forwardFindMethodSpec = forwardFindMethodSpec;
             this.reversedFindMethodSpec = reversedFindMethodSpec;
             this.containedInFindMethodSpec = containedInFindMethodSpec;
@@ -167,6 +188,9 @@ public class DFACompiler {
             this.factorization = factorization;
             this.lengthFilter = lengthFilter;
             this.forwardOffsets = forwardFindMethodSpec.dfa.calculateOffsets(factorization);
+            this.groupCount = groupCount;
+            this.captureProgram = captureProgram;
+            this.leftmostLongest = leftmostLongest;
         }
     }
 

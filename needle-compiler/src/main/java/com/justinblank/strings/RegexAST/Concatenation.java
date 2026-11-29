@@ -35,6 +35,11 @@ public class Concatenation extends Node {
         return new Concatenation(head, tail);
     }
 
+    @Override
+    public int countCaptures() {
+        return Math.max(head.countCaptures(), tail.countCaptures());
+    }
+
     public int minLength() {
         return head.minLength() + tail.minLength();
     }

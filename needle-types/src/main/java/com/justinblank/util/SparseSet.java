@@ -1,7 +1,5 @@
 package com.justinblank.util;
 
-import java.util.Objects;
-
 /**
  * A sparse set data structure, as described at https://research.swtch.com/sparse. This data structure serves similar
  * purposes to a BitSet, but trades of a substantial increase in space use for an O(1) clear operation and better
@@ -85,7 +83,9 @@ public class SparseSet {
     }
 
     public int getByIndex(int n) {
-        Objects.checkIndex(n, count);
+        if (n < 0 || n >= count) {
+            throw new IndexOutOfBoundsException("Index " + n + " out of bounds for size " + count);
+        }
         return this.dense[n + 1] - 1;
     }
 

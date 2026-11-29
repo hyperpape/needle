@@ -20,6 +20,11 @@ public class CountedRepetition extends Node {
         this.max = max;
     }
 
+    @Override
+    public int countCaptures() {
+        return node.countCaptures();
+    }
+
     public int minLength() {
         return min * node.minLength();
     }

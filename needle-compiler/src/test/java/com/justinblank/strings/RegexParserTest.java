@@ -151,16 +151,17 @@ class RegexParserTest {
     @Test
     void bracketsFollowedBySomethingWrappedInParens() {
         Node node = parse("([Ss]h)");
-        check(node, "(S|s)h");
+        check(node, "((S|s)h)");
     }
 
     @Test
     void concatenatedLiteralsWrappedInParens() {
+        // group boundaries are preserved for capture support, so the parens stay
         Node node = parse("(abcdef)");
-        check(node, "abcdef");
+        check(node, "(abcdef)");
 
         node = parse("((abc)(def))");
-        check(node, "abcdef");
+        check(node, "((abc)(def))");
     }
 
     @Test
@@ -174,7 +175,8 @@ class RegexParserTest {
     void superfluousParentheses() {
         Node node = parse("((1))");
         assertNotNull(node);
-        assertTrue(node instanceof LiteralNode);
+        // groups are preserved as CaptureNodes even when redundant
+        assertTrue(node instanceof CaptureNode);
         check(node, "1");
     }
 
@@ -244,7 +246,7 @@ class RegexParserTest {
         Node node = parse("(AB)(CD)*");
         assertNotNull(node);
         assertTrue(node instanceof Concatenation);
-        check(node, "AB(CD)*");
+        check(node, "(AB)(CD)*");
     }
 
     @Test
@@ -276,11 +278,12 @@ class RegexParserTest {
     void unionWithExtraneousParens() {
         Node node = parse("((A)|(BC))");
         assertNotNull(node);
-        assertTrue(node instanceof Union);
-        Union union = (Union) node;
-        assertTrue(union.left instanceof LiteralNode);
-        assertTrue(union.right instanceof LiteralNode);
-        check(node, "A|(BC)");
+        assertTrue(node instanceof CaptureNode);
+        Union union = (Union) ((CaptureNode) node).node;
+        assertTrue(union.left instanceof CaptureNode);
+        assertTrue(((CaptureNode) union.left).node instanceof LiteralNode);
+        assertTrue(union.right instanceof CaptureNode);
+        check(node, "(A|(BC))");
     }
 
     @Test
@@ -307,8 +310,17 @@ class RegexParserTest {
         CountedRepetition cr = (CountedRepetition) node;
         assertEquals(1, cr.min);
         assertEquals(2, cr.max);
-        assertTrue(cr.node instanceof Union);
-        Union union = (Union) cr.node;
+        // the outer group is a capturing group wrapping the union
+        assertTrue(cr.node instanceof CaptureNode);
+        Node unionNode = ((CaptureNode) cr.node).node;
+        assertTrue(unionNode instanceof Union);
+        Union union = (Union) unionNode;
+        // descend through any nested unions to find the first alternative
+        Node firstAlt = union.left;
+        while (firstAlt instanceof Union) {
+            firstAlt = ((Union) firstAlt).left;
+        }
+        assertTrue(firstAlt instanceof CaptureNode);
     }
 
     @Test
@@ -320,8 +332,9 @@ class RegexParserTest {
     void concatenatedParens() {
         Node node = parse("(AB)(CD)");
         assertNotNull(node);
-        assertTrue(node instanceof LiteralNode);
-        check(node,"ABCD");
+        // group boundaries are preserved, so this is two captures rather than one literal
+        assertTrue(node instanceof Concatenation);
+        check(node, "(AB)(CD)");
     }
 
     @Test
@@ -365,8 +378,8 @@ class RegexParserTest {
 
     @Test
     void emptyParens() {
-        check(parse("()"), "");
-        check(parse("(())"), "");
+        check(parse("()"), "()");
+        check(parse("(())"), "()");
     }
 
     @Test

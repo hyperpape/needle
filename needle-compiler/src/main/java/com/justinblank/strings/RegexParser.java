@@ -73,6 +73,10 @@ class RegexParser {
     private final String regex;
     private final Stack<Node> nodes = new Stack<>();
     private final Set<String> groupNames = new HashSet<>();
+    /** Number of capturing groups opened so far; 1-based index of the next group. */
+    private int groupCount = 0;
+    /** Indices of currently-open capturing groups, innermost last. Parallel to LParenNode markers. */
+    private final ArrayDeque<Integer> openCaptureGroups = new ArrayDeque<>();
 
     protected RegexParser(String regex, int flags) {
         this.regex = regex;
@@ -128,11 +132,17 @@ class RegexParser {
                     if (peekString("?:")) {
                         takeChar();
                         takeChar();
+                        // sentinel keeps this stack parallel to the LParenNode markers
+                        openCaptureGroups.push(-1);
                     }
-                    else if (peekString("?<")) {
-                        takeChar();
-                        takeChar();
-                        consumeNamedGroup();
+                    else {
+                        if (peekString("?<")) {
+                            takeChar();
+                            takeChar();
+                            consumeNamedGroup();
+                        }
+                        groupCount++;
+                        openCaptureGroups.push(groupCount);
                     }
                     break;
                 case '{':
@@ -369,7 +379,14 @@ class RegexParser {
                 Node nextNext = nodes.peek();
                 if (nextNext instanceof LParenNode) {
                     nodes.pop(); // Remove lParen
-                    nodes.push(Union.orderedChoice(union.left, node));
+                    Node merged = Union.orderedChoice(union.left, node);
+                    // resolve a pending empty right branch before wrapping in a capture
+                    if (merged instanceof Union && ((Union) merged).right == null) {
+                        Union u = (Union) merged;
+                        merged = Union.orderedChoice(u.left, new LiteralNode(""));
+                    }
+                    Integer idx = openCaptureGroups.pollFirst();
+                    nodes.push(idx != null && idx > 0 ? new CaptureNode(idx, merged) : merged);
                     return;
                 }
                 node = Union.orderedChoice(union.left, node);
@@ -380,8 +397,17 @@ class RegexParser {
             assertNonEmpty("found unbalanced ')'");
         }
         nodes.pop(); // remove the left paren
+        Integer captureIndex = openCaptureGroups.pollFirst();
         if (node == null) {
             node = new LiteralNode(""); // this is needed for constructs like "()|abc"
+        }
+        // resolve a pending empty right branch ('(a|)') before wrapping in a capture
+        if (node instanceof Union && ((Union) node).right == null) {
+            Union u = (Union) node;
+            node = Union.orderedChoice(u.left, new LiteralNode(""));
+        }
+        if (captureIndex != null && captureIndex > 0) {
+            node = new CaptureNode(captureIndex, node);
         }
         nodes.push(node);
     }

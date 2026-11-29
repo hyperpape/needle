@@ -42,6 +42,8 @@ class DFAClassBuilder extends ClassBuilder {
     protected static final String TAIL_LOOP_MASK = "TAIL_LOOP_MASK";
     protected static final String LENGTH_FILTER = "LENGTH_FILTER";
     protected static final String INDEX_BACKWARDS = "indexBackwards";
+    protected static final String CAPTURE_PROGRAM = "CAPTURE_PROGRAM";
+    protected static final String CAPTURE_SUPPORT = "CAPTURE_SUPPORT";
 
     private final FindMethodSpec forwardFindMethodSpec;
     private final FindMethodSpec reversedFindMethodSpec;
@@ -52,6 +54,9 @@ class DFAClassBuilder extends ClassBuilder {
     private final Factorization factorization;
     private final LengthFilter lengthFilter;
     private final Map<Integer, Offset> forwardOffsets;
+    private final int groupCount;
+    private final int[] captureProgram;
+    private final boolean leftmostLongest;
 
     private final DFAStateTransitions stateTransitions = new DFAStateTransitions();
     /** Per-spec byte-class partitions; null when the DFA cannot use byte classes. */
@@ -64,7 +69,7 @@ class DFAClassBuilder extends ClassBuilder {
      * @param className the simple class name of the class to be created
      */
     DFAClassBuilder(String className, DFACompiler.DFAs dfas, CompilerOptions options) {
-        super(className, "", "java/lang/Object", new String[]{"com/justinblank/strings/Matcher"});
+        super(className, "", "com/justinblank/strings/AbstractCapturingMatcher", new String[]{"com/justinblank/strings/CapturingMatcher"});
         this.forwardFindMethodSpec = dfas.forwardFindMethodSpec;
         this.containedInFindMethodSpec = dfas.containedInFindMethodSpec;
         this.reversedFindMethodSpec = dfas.reversedFindMethodSpec;
@@ -75,6 +80,9 @@ class DFAClassBuilder extends ClassBuilder {
         this.lengthFilter = dfas.lengthFilter;
         this.compilerOptions = options;
         this.forwardOffsets = dfas.forwardOffsets;
+        this.groupCount = dfas.groupCount;
+        this.captureProgram = dfas.captureProgram;
+        this.leftmostLongest = dfas.leftmostLongest;
         // Each DFA gets the byte classes its own transitions need. Specs whose DFAs admit identical partitions share a
         // single set (and a single BYTE_CLASSES array); otherwise they get their own.
         for (var spec : allSpecs()) {
@@ -143,6 +151,7 @@ class DFAClassBuilder extends ClassBuilder {
         }
 
         addAffixConstants();
+        addCaptureSupport();
         // TODO: refactor to use compilation policy
         if (suffixSearchFindMethodSpec == null) {
             // FIRST_BYTE_MASK is only consumed by the forwards index method, which the suffix-driven search
@@ -208,6 +217,33 @@ class DFAClassBuilder extends ClassBuilder {
                 addConstant(INFIX_CONSTANT, CompilerUtil.STRING_DESCRIPTOR, infix);
             });
         }
+    }
+
+    private void addCaptureSupport() {
+        if (captureProgram != null) {
+            addArrayConstant(CAPTURE_PROGRAM, ACC_PRIVATE | ACC_STATIC | ACC_FINAL, captureProgram);
+        }
+        addField(new Field(ACC_PRIVATE | ACC_STATIC | ACC_FINAL, CAPTURE_SUPPORT,
+                "Lcom/justinblank/strings/CaptureSupport;", null, null));
+        Block block = addStaticBlock();
+        if (groupCount == 0) {
+            // A pattern with no groups shares the canonical empty support instead of allocating one.
+            block.callStatic("empty", "com/justinblank/strings/CaptureSupport",
+                    "()Lcom/justinblank/strings/CaptureSupport;");
+        }
+        else {
+            block.push(groupCount);
+            if (captureProgram != null) {
+                block.readStatic(CAPTURE_PROGRAM, "[I");
+            }
+            else {
+                block.operate(ACONST_NULL);
+            }
+            block.push(leftmostLongest);
+            block.callStatic("create", "com/justinblank/strings/CaptureSupport",
+                    "(I[IZ)Lcom/justinblank/strings/CaptureSupport;");
+        }
+        block.putStatic(CAPTURE_SUPPORT, true, "Lcom/justinblank/strings/CaptureSupport;");
     }
 
     private boolean shouldIncludeFirstByteMask() {
@@ -980,8 +1016,8 @@ class DFAClassBuilder extends ClassBuilder {
 
     private Method createFindMethod() {
 
-        var method = mkMethod("find", List.of(), "Z");
-        method.returnValue(call("find", Builtin.BOOL, thisRef(),
+        var method = mkMethod("findImpl", List.of(), "Z");
+        method.returnValue(call("findImpl", Builtin.BOOL, thisRef(),
                 get(NEXT_START_FIELD, Builtin.I, thisRef()),
                 get(LENGTH_FIELD, Builtin.I, thisRef())));
         return method;
@@ -995,7 +1031,7 @@ class DFAClassBuilder extends ClassBuilder {
             return createFindMethodDrivenByRelaxedSuffix();
         }
         var vars = new GenericVars("FROM", "TO", MatchingVars.INDEX, INDEX_BACKWARDS);
-        var method = mkMethod("find", List.of("I", "I"), "Z", vars);
+        var method = mkMethod("findImpl", List.of("I", "I"), "Z", vars);
 
         method.cond(eq(get(NEXT_START_FIELD, Builtin.I, thisRef()), -1
         )).withBody(returnValue(literal(false)));
@@ -1050,7 +1086,7 @@ class DFAClassBuilder extends ClassBuilder {
      */
     private Method createFindMethodDrivenBySuffix() {
         var vars = new GenericVars("FROM", "TO");
-        var method = mkMethod("find", List.of("I", "I"), "Z", vars);
+        var method = mkMethod("findImpl", List.of("I", "I"), "Z", vars);
 
         method.cond(eq(get(NEXT_START_FIELD, Builtin.I, thisRef()), -1
         )).withBody(returnValue(literal(false)));
@@ -1071,7 +1107,7 @@ class DFAClassBuilder extends ClassBuilder {
      */
     private Method createFindMethodDrivenByRelaxedSuffix() {
         var vars = new GenericVars("FROM", "TO");
-        var method = mkMethod("find", List.of("I", "I"), "Z", vars);
+        var method = mkMethod("findImpl", List.of("I", "I"), "Z", vars);
 
         method.cond(eq(get(NEXT_START_FIELD, Builtin.I, thisRef()), -1
         )).withBody(returnValue(literal(false)));
@@ -1085,10 +1121,10 @@ class DFAClassBuilder extends ClassBuilder {
     }
 
     private void addStartAndEndMethods() {
-        var startMethod = mkMethod("start", List.of(), "I", new GenericVars());
+        var startMethod = mkMethod("startImpl", List.of(), "I", new GenericVars());
         startMethod.returnValue(get(START_FIELD, Builtin.I, thisRef()));
 
-        var endMethod = mkMethod("end", List.of(), "I", new GenericVars());
+        var endMethod = mkMethod("endImpl", List.of(), "I", new GenericVars());
         endMethod.returnValue(get(END_FIELD, Builtin.I, thisRef()));
     }
 
@@ -1098,7 +1134,10 @@ class DFAClassBuilder extends ClassBuilder {
 
         var block = method.addBlock();
         block.readThis();
-        block.call("<init>", "java/lang/Object", "()V", true);
+        block.readVar(vars, MatchingVars.STRING, CompilerUtil.STRING_DESCRIPTOR);
+        block.readStatic(CAPTURE_SUPPORT, "Lcom/justinblank/strings/CaptureSupport;");
+        block.call("<init>", "com/justinblank/strings/AbstractCapturingMatcher",
+                "(Ljava/lang/String;Lcom/justinblank/strings/CaptureSupport;)V", true);
         block.readThis();
         block.readVar(vars, MatchingVars.STRING, CompilerUtil.STRING_DESCRIPTOR);
         block.addOperation(Operation.mkSetField(MatchingVars.STRING, getClassName(), CompilerUtil.STRING_DESCRIPTOR));
@@ -1308,7 +1347,7 @@ class DFAClassBuilder extends ClassBuilder {
     private Method createMatchesMethod(FindMethodSpec spec) {
         var vars = new MatchingVars(1, 2, 3, 4, 5);
         vars.setByteClassVar(6);
-        var method = mkMethod("matches", new ArrayList<>(), "Z", vars);
+        var method = mkMethod("matchesImpl", new ArrayList<>(), "Z", vars);
 
         DFAMethodComponents.setLengthLocalVariable(method);
         DFAMethodComponents.checkMinMaxLengthForMatch(method, factorization);
@@ -1425,7 +1464,7 @@ class DFAClassBuilder extends ClassBuilder {
         if (spec.compilationPolicy.useMaxStart) {
             vars.setMaxStartVar(varIndex++);
         }
-        var method = mkMethod("containedIn", new ArrayList<>(), "Z", vars);
+        var method = mkMethod("containedInImpl", new ArrayList<>(), "Z", vars);
 
         DFAMethodComponents.setLengthLocalVariable(method);
         if (spec.compilationPolicy.useMaxStart) {

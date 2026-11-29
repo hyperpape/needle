@@ -33,7 +33,20 @@ public class NodePrinter {
     }
 
     public void append(Node node) {
-        if (node instanceof CharRangeNode) {
+        if (node instanceof CaptureNode) {
+            Node child = ((CaptureNode) node).node;
+            // Elide redundant parentheses: a capture around a capture or around
+            // a single character needs no grouping of its own
+            if (child instanceof CaptureNode || isSingleChar(child)) {
+                append(child);
+            }
+            else {
+                stack.push(")");
+                stack.push(child);
+                stack.push("(");
+            }
+        }
+        else if (node instanceof CharRangeNode) {
             CharRangeNode crNode = (CharRangeNode) node;
             if (crNode.range().getStart() == crNode.range().getEnd()) {
                 char start = crNode.range().getStart();
@@ -98,6 +111,17 @@ public class NodePrinter {
 
     }
 
+    private boolean isSingleChar(Node node) {
+        if (node instanceof CharRangeNode) {
+            CharRangeNode cr = (CharRangeNode) node;
+            return cr.range().getStart() == cr.range().getEnd();
+        }
+        if (node instanceof LiteralNode) {
+            return ((LiteralNode) node).getLiteral().length() == 1;
+        }
+        return false;
+    }
+
     private void pushChild(Node parent, Node child) {
         if (needsParens(parent, child)) {
             stack.push(")");
@@ -109,6 +133,10 @@ public class NodePrinter {
     }
 
     private boolean needsParens(Node parent, Node child) {
+        if (child instanceof CaptureNode || parent instanceof CaptureNode) {
+            // captures print their own parentheses
+            return false;
+        }
         if (child instanceof CharRangeNode) {
             return false;
         }

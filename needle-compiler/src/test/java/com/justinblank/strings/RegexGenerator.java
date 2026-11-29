@@ -103,7 +103,10 @@ class RegexGenerator {
     }
 
     void addMinimalMatchToString(Node node, StringBuilder sb) {
-        if (node instanceof LiteralNode) {
+        if (node instanceof CaptureNode) {
+            addMinimalMatchToString(((CaptureNode) node).node, sb);
+        }
+        else if (node instanceof LiteralNode) {
             sb.append(((LiteralNode) node).getLiteral());
         }
         else if (node instanceof CharRangeNode) {
@@ -138,7 +141,10 @@ class RegexGenerator {
     }
 
     private void addToString(Node node, StringBuilder sb) {
-        if (node instanceof LiteralNode) {
+        if (node instanceof CaptureNode) {
+            addToString(((CaptureNode) node).node, sb);
+        }
+        else if (node instanceof LiteralNode) {
             sb.append(((LiteralNode) node).getLiteral());
         }
         else if (node instanceof CharRangeNode) {
@@ -227,6 +233,9 @@ class RegexGenerator {
                 return left.map(sb::append).or(() -> right.map(sb::append));
             }
         }
+        else if (node instanceof CaptureNode) {
+            return addMaximalMatchToString(((CaptureNode) node).node, sb);
+        }
         else if (node instanceof Repetition) {
             return Optional.empty();
         }
@@ -238,7 +247,7 @@ class RegexGenerator {
             return Optional.of(sb);
         }
         else {
-            throw new IllegalStateException("Encountered an ");
+            throw new IllegalStateException("Encountered an " + node.getClass().getSimpleName());
         }
     }
 

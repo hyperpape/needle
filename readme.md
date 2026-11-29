@@ -77,11 +77,11 @@ supported operations. For any regex, the results of using this library should
 be the same as the standard library, or a `RegexSyntaxException` should be
 raised during parsing. Any other discrepancies should be reported as a bug.
 
-Extracting matches for capturing groups are not yet supported, but will be.
-Named captures and non-capturing groups are both supported syntax, though
-they have no effect, since capturing is not yet supported. Lookahead and
-lookbehind are not currently supported. Backreferences are unlikely to ever
-be supported.
+Capturing groups are supported: `Matcher.group`, `groupCount`, and the
+`start(int)`/`end(int)` accessors report the spans captured by a match.
+Named captures and non-capturing groups are both supported syntax.
+Lookahead and lookbehind are not currently supported. Backreferences are
+unlikely to ever be supported.
 
 Inline flags are not yet supported.
 
@@ -89,7 +89,7 @@ The following character classes are supported:
 
     \a, \d, \D, \e, \f, \h, \H, \s, \S, \t, \w, \W, \x, \v, \V, \.
 
-Reluctant and greedy quantifiers are not supported. 
+Reluctant and possessive quantifiers are not supported. 
 
 ### Unicode
 
