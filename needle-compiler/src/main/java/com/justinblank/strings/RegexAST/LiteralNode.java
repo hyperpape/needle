@@ -53,6 +53,28 @@ public class LiteralNode extends Node {
         return string.toString();
     }
 
+    @Override
+    public boolean excludes(char c) {
+        return string.indexOf(String.valueOf(c)) < 0;
+    }
+
+    @Override
+    public boolean excludesIgnoringTrailingLiteral(char c) {
+        // The required trailing literal of the whole literal node is the whole literal, so there is nothing before
+        // it that could be a non-trailing occurrence.
+        return true;
+    }
+
+
+
+
+
+
+    @Override
+    public String trailingLiteral() {
+        return string.toString();
+    }
+
     public void append(char c) {
         this.string.append(c);
     }

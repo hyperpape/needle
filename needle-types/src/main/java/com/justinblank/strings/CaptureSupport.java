@@ -5,15 +5,17 @@ package com.justinblank.strings;
  * instruction program is decoded lazily, so a matcher that never exposes groups
  * does not pay to build the capture machine.
  *
- * <p>Groups are resolved by re-simulating the SAVE-tagged program over the match
- * span, with the bounded backtracker preferred for short spans and leftmost-first
- * matching and the PikeVM otherwise. The decoded program and the machines are
- * immutable and built at most once per generated class, then shared by every
- * matcher.</p>
+ * <p>Groups are resolved without a machine whenever a compiler-proven plan
+ * exists: a {@link DirectCapturePlan} for boundaries proven from the match span,
+ * or a {@link SuffixCapturePlan} for ambiguous-delimiter fields. Otherwise a
+ * capture machine runs.</p>
+ *
+ * <p>The plans and machines are immutable and built at most once per generated
+ * class, then shared by every matcher.</p>
  */
 public final class CaptureSupport {
 
-    private static final CaptureSupport EMPTY = new CaptureSupport(0, null, false);
+    private static final CaptureSupport EMPTY = new CaptureSupport(0, null, null, null, false);
 
     /**
      * The shared support for a pattern with no capturing groups. It holds zero
@@ -27,29 +29,40 @@ public final class CaptureSupport {
 
     private final int groupCount;
     private final int[] program;
+    private final DirectCapturePlan directPlan;
+    private final SuffixCapturePlan suffixPlan;
     private final boolean leftmostLongest;
     private volatile RegexInstr[] decoded;
     private volatile CaptureMachine machine;
     private volatile BoundedBacktracker backtracker;
     private volatile boolean enginesInitialized;
 
-    private CaptureSupport(int groupCount, int[] program, boolean leftmostLongest) {
+    private CaptureSupport(int groupCount, int[] program, DirectCapturePlan directPlan, SuffixCapturePlan suffixPlan, boolean leftmostLongest) {
         if (groupCount < 0) {
             throw new IllegalArgumentException("groupCount cannot be negative");
         }
-        if (program == null && groupCount > 0) {
+        if (directPlan == null && suffixPlan == null && program == null && groupCount > 0) {
             throw new IllegalArgumentException("dynamic captures require a capture program");
         }
         this.groupCount = groupCount;
         this.program = program;
+        this.directPlan = directPlan;
+        this.suffixPlan = suffixPlan;
         this.leftmostLongest = leftmostLongest;
     }
 
-    public static CaptureSupport create(int groupCount, int[] program, boolean leftmostLongest) {
-        if (groupCount == 0 && program == null) {
+    public static CaptureSupport create(int groupCount, int[] program, int[] directPlan, String directPlanLiterals, int[] suffixPlan, boolean leftmostLongest) {
+        if (groupCount == 0 && program == null && directPlan == null && suffixPlan == null) {
             return EMPTY;
         }
-        return new CaptureSupport(groupCount, program, leftmostLongest);
+        DirectCapturePlan plan = null;
+        if (directPlan != null) {
+            int[] code = java.util.Arrays.copyOfRange(directPlan, 1, directPlan.length);
+            String[] literals = directPlanLiterals == null ? null : directPlanLiterals.split("\u0000", -1);
+            plan = new DirectCapturePlan(directPlan[0], code, literals);
+        }
+        SuffixCapturePlan suffixes = suffixPlan == null ? null : SuffixCapturePlan.decode(suffixPlan);
+        return new CaptureSupport(groupCount, program, plan, suffixes, leftmostLongest);
     }
 
     public int groupCount() {
@@ -57,6 +70,22 @@ public final class CaptureSupport {
     }
 
     int[] captures(String input, int start, int end, CaptureScratch scratch) {
+        if (directPlan != null) {
+            int[] caps = new int[2 * groupCount + 2];
+            java.util.Arrays.fill(caps, -1);
+            caps[0] = start;
+            caps[1] = end;
+            directPlan.resolve(input, caps);
+            return caps;
+        }
+        if (suffixPlan != null) {
+            int[] caps = new int[2 * groupCount + 2];
+            java.util.Arrays.fill(caps, -1);
+            caps[0] = start;
+            caps[1] = end;
+            suffixPlan.resolve(input, start, end, caps);
+            return caps;
+        }
         BoundedBacktracker bt = backtracker();
         if (bt != null && end - start <= bt.maxSpanLength()) {
             int[] caps = bt.matchAnchored(input, start, end, scratch);
@@ -87,9 +116,12 @@ public final class CaptureSupport {
 
     /**
      * Allocates scratch for the matcher that will use this support. It is bare: whichever capture machine runs
-     * fills in its own buffers on first use, so a backtracker-only matcher never builds or sizes the Pike VM.
+     * fills in its own buffers on first use, so a plan-only or backtracker-only matcher never builds the Pike VM.
      */
     CaptureScratch newScratch() {
+        if (directPlan != null || suffixPlan != null) {
+            return null;
+        }
         return new CaptureScratch();
     }
 

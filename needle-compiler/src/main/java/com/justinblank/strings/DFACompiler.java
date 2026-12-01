@@ -73,11 +73,24 @@ public class DFACompiler {
 
         int groupCount = node.countCaptures();
         int[] captureProgram = null;
+        int[] directCapturePlan = null;
+        String directCapturePlanLiterals = null;
+        int[] suffixCapturePlan = null;
         if (groupCount > 0) {
-            RegexInstr[] captureInstrs = leftmostLongest
-                    ? RegexInstrBuilder.createLeftmostLongestTaggedNFA(node)
-                    : RegexInstrBuilder.createTaggedNFA(node);
-            captureProgram = CaptureProgramCodec.encode(captureInstrs);
+            DirectCapturePlanBuilder plan = DirectCapturePlanBuilder.build(node);
+            if (plan != null) {
+                directCapturePlan = plan.encode();
+                directCapturePlanLiterals = plan.literals();
+            }
+            else {
+                suffixCapturePlan = SuffixCapturePlanBuilder.build(node);
+                if (suffixCapturePlan == null) {
+                    RegexInstr[] captureInstrs = leftmostLongest
+                            ? RegexInstrBuilder.createLeftmostLongestTaggedNFA(node)
+                            : RegexInstrBuilder.createTaggedNFA(node);
+                    captureProgram = CaptureProgramCodec.encode(captureInstrs);
+                }
+            }
         }
 
         NFA forwardNFA = new NFA(RegexInstrBuilder.createNFA(node, leftmostLongest));
@@ -117,7 +130,7 @@ public class DFACompiler {
             relaxedSuffixFindMethodSpec = new FindMethodSpec(dfaReversedSearch, FindMethodSpec.RELAXED_SUFFIX_SEARCH, false, factorization, CharacterDistribution.DEFAULT);
         }
         return new DFAs(forwardFindMethodSpec, reversedFindMethodSpec, containedInFindMethodSpec, dfaSearchFindMethodSpec, suffixSearchFindMethodSpec, relaxedSuffixFindMethodSpec, factorization, lengthFilter,
-                groupCount, captureProgram, leftmostLongest);
+                groupCount, directCapturePlan, directCapturePlanLiterals, suffixCapturePlan, captureProgram, leftmostLongest);
     }
 
     private static void checkForOverLongDFAs(List<DFA> dfas) {
@@ -171,6 +184,12 @@ public class DFACompiler {
         final LengthFilter lengthFilter;
         final Map<Integer, Offset> forwardOffsets;
         final int groupCount;
+        /** Encoded {@link DirectCapturePlanBuilder} plan proving capture boundaries, else null. */
+        final int[] directCapturePlan;
+        /** Literal table for {@link #directCapturePlan}, joined by {@code \u0000}, or null when unused. */
+        final String directCapturePlanLiterals;
+        /** Encoded {@link SuffixCapturePlanBuilder} plan, else null. */
+        final int[] suffixCapturePlan;
         /** Encoded tagged program used when captures need simulation, else null. */
         final int[] captureProgram;
         final boolean leftmostLongest;
@@ -178,7 +197,7 @@ public class DFACompiler {
         DFAs(FindMethodSpec forwardFindMethodSpec, FindMethodSpec reversedFindMethodSpec, FindMethodSpec containedInFindMethodSpec,
              FindMethodSpec dfaSearchFindMethodSpec, FindMethodSpec suffixSearchFindMethodSpec,
              FindMethodSpec relaxedSuffixFindMethodSpec, Factorization factorization, LengthFilter lengthFilter,
-             int groupCount, int[] captureProgram, boolean leftmostLongest) {
+             int groupCount, int[] directCapturePlan, String directCapturePlanLiterals, int[] suffixCapturePlan, int[] captureProgram, boolean leftmostLongest) {
             this.forwardFindMethodSpec = forwardFindMethodSpec;
             this.reversedFindMethodSpec = reversedFindMethodSpec;
             this.containedInFindMethodSpec = containedInFindMethodSpec;
@@ -189,8 +208,27 @@ public class DFACompiler {
             this.lengthFilter = lengthFilter;
             this.forwardOffsets = forwardFindMethodSpec.dfa.calculateOffsets(factorization);
             this.groupCount = groupCount;
+            this.directCapturePlan = directCapturePlan;
+            this.directCapturePlanLiterals = directCapturePlanLiterals;
+            this.suffixCapturePlan = suffixCapturePlan;
             this.captureProgram = captureProgram;
             this.leftmostLongest = leftmostLongest;
+            if (groupCount != 0 && captureProgram == null && directCapturePlan == null && suffixCapturePlan == null) {
+                throw new IllegalArgumentException("Must have exactly non-null of captureProgram, directCapturePlan, suffixCapturePlan");
+            }
+            else if (directCapturePlan != null) {
+                if (null != suffixCapturePlan) {
+                    throw new IllegalArgumentException("Cannot have non-null suffixCapturePlan with directCapturePlan");
+                }
+                if (null != captureProgram) {
+                    throw new IllegalArgumentException("Cannot have non-null captureProgram with directCapturePlan");
+                }
+            }
+            else if (suffixCapturePlan != null) {
+                if (null != captureProgram) {
+                    throw new IllegalArgumentException("Cannot have non-null captureProgram with suffixCapturePlan");
+                }
+            }
         }
     }
 

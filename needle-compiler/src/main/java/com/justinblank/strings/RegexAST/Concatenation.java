@@ -76,4 +76,28 @@ public class Concatenation extends Node {
     }
 
 
+
+
+
+    @Override
+    public boolean excludes(char c) {
+        return head.excludes(c) && tail.excludes(c);
+    }
+
+    @Override
+    public boolean excludesIgnoringTrailingLiteral(char c) {
+        if (tail.trailingLiteral().indexOf(c) >= 0) {
+            return head.excludes(c) && tail.excludesIgnoringTrailingLiteral(c);
+        }
+        return head.excludes(c) && tail.excludes(c);
+    }
+
+
+
+    @Override
+    public String trailingLiteral() {
+        return tail.trailingLiteral();
+    }
+
+
 }

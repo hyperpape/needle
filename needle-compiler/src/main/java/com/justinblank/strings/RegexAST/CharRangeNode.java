@@ -21,6 +21,27 @@ public class CharRangeNode extends Node implements Comparable<CharRangeNode> {
         this(CharRange.of(start, end));
     }
 
+    @Override
+    public boolean excludes(char c) {
+        return !range.inRange(c);
+    }
+
+    @Override
+    public boolean excludesIgnoringTrailingLiteral(char c) {
+        // A single-character range is entirely its own trailing character.
+        return range.isSingleCharRange() || !range.inRange(c);
+    }
+
+
+
+
+
+
+    @Override
+    public String trailingLiteral() {
+        return range.isSingleCharRange() ? String.valueOf(range.getStart()) : "";
+    }
+
     public int minLength() {
         return 1;
     }

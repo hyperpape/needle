@@ -3,6 +3,8 @@ package com.justinblank.strings.RegexAST;
 import com.justinblank.strings.CharRange;
 import com.justinblank.strings.Factorization;
 
+import java.util.List;
+
 import java.util.Objects;
 
 import java.util.*;
@@ -60,6 +62,41 @@ public class Union extends Node {
     @Override
     public Node reversed() {
         return Union.unorderedChoice(left.reversed(), right.reversed());
+    }
+
+
+    @Override
+    public boolean excludes(char c) {
+        return left.excludes(c) && (right == null || right.excludes(c));
+    }
+
+
+
+
+    private static CharRange[] combine(CharRange[] a, CharRange[] b) {
+        if (a == null || b == null) {
+            return null;
+        }
+        CharRange[] combined = new CharRange[a.length + b.length];
+        System.arraycopy(a, 0, combined, 0, a.length);
+        System.arraycopy(b, 0, combined, a.length, b.length);
+        return combined;
+    }
+
+    @Override
+    public boolean excludesIgnoringTrailingLiteral(char c) {
+        return left.excludesIgnoringTrailingLiteral(c) && (right == null || right.excludesIgnoringTrailingLiteral(c));
+    }
+
+
+
+    @Override
+    public String trailingLiteral() {
+        if (right == null) {
+            return left.trailingLiteral();
+        }
+        String l = left.trailingLiteral();
+        return !l.isEmpty() && l.equals(right.trailingLiteral()) ? l : "";
     }
 
     public static Node orderedChoice(Node left, Node right) {

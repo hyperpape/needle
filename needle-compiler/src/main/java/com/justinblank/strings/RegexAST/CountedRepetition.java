@@ -2,6 +2,7 @@ package com.justinblank.strings.RegexAST;
 
 import com.justinblank.strings.Factorization;
 
+
 import java.util.Objects;
 import java.util.Optional;
 
@@ -67,5 +68,30 @@ public class CountedRepetition extends Node {
     @Override
     public Node reversed() {
         return new CountedRepetition(node.reversed(), min, max);
+    }
+
+
+
+
+
+    @Override
+    public boolean excludes(char c) {
+        return node.excludes(c);
+    }
+
+    @Override
+    public boolean excludesIgnoringTrailingLiteral(char c) {
+        if (max != 1) {
+            // Earlier iterations can contribute the same character, so only a fully excluded character is safe.
+            return node.excludes(c);
+        }
+        return node.excludesIgnoringTrailingLiteral(c);
+    }
+
+
+
+    @Override
+    public String trailingLiteral() {
+        return min >= 1 ? node.trailingLiteral() : "";
     }
 }

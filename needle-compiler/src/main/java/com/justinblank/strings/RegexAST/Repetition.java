@@ -2,6 +2,7 @@ package com.justinblank.strings.RegexAST;
 
 import com.justinblank.strings.Factorization;
 
+
 import java.util.Objects;
 import java.util.Optional;
 
@@ -50,5 +51,25 @@ public class Repetition extends Node {
     @Override
     public Node reversed() {
         return new Repetition(node.reversed());
+    }
+
+
+
+    @Override
+    public boolean excludes(char c) {
+        return node.excludes(c);
+    }
+
+    @Override
+    public boolean excludesIgnoringTrailingLiteral(char c) {
+        // A repetition can match the same character more than once, so nothing is a trailing-only occurrence.
+        return node.excludes(c);
+    }
+
+
+
+    @Override
+    public String trailingLiteral() {
+        return "";
     }
 }

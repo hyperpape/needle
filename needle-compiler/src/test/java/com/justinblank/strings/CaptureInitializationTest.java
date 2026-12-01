@@ -6,6 +6,7 @@ import java.lang.reflect.Field;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,6 +22,7 @@ class CaptureInitializationTest {
 
     @Test
     void captureMachinesAreBuiltOncePerPattern() throws Exception {
+        // These stay on the capture machine; a pattern with all-static offsets builds no machine at all.
         // Leftmost-first: the bounded backtracker handles them, so it must be present and stable.
         assertSharedAcrossMatchers("((a*)|(a*))*", "aaaa", "CaptureInitOptional", 0, true);
         // Leftmost-longest disables the backtracker, forcing the PikeVM path.
@@ -28,8 +30,32 @@ class CaptureInitializationTest {
     }
 
     @Test
+    void directPlanResolvesWithoutAMachine() throws Exception {
+        // Disjoint alphabets prove each boundary, so the plan resolves the groups and no machine is built.
+        assertPlan("(A*)(B*)(C*)D", "AAABBBCCCD", "CaptureInitDirectPlan", "directPlan");
+        assertPlan("X(A*)(B*)(C*)", "XAAABBBCCC", "CaptureInitDirectPlanPrefix", "directPlan");
+    }
+
+    @Test
+    void suffixPlanResolvesWithoutAMachine() throws Exception {
+        // Unbounded fields with ambiguous delimiters are resolved by the backward field DP.
+        assertPlan("([a-z]+)/([a-z/]+)/([a-z/]*)", "a/b/c/d", "CaptureInitSuffixPlan", "suffixPlan");
+    }
+
+    private static void assertPlan(String regex, String input, String className, String planField) throws Exception {
+        Pattern pattern = DFACompiler.compile(regex, className);
+        Matcher matcher = pattern.matcher(input);
+        assertTrue(matcher.matches(), regex);
+        matcher.group(1);
+        Object support = field(matcher, "captureSupport");
+        assertNotNull(field(support, planField), "no " + planField + " for " + regex);
+        assertNull(field(support, "machine"), "PikeVM built for " + regex);
+        assertNull(field(support, "backtracker"), "backtracker built for " + regex);
+    }
+
+    @Test
     void groupLessPatternsShareTheEmptySupport() throws Exception {
-        assertSame(CaptureSupport.empty(), CaptureSupport.create(0, null, false));
+        assertSame(CaptureSupport.empty(), CaptureSupport.create(0, null, null, null, null, false));
         Pattern pattern = DFACompiler.compile("[0-9]+", "CaptureInitEmptySupport");
         Matcher matcher = pattern.matcher("123");
         assertTrue(matcher.matches());

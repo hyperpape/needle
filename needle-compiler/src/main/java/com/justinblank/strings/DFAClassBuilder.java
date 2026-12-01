@@ -43,6 +43,9 @@ class DFAClassBuilder extends ClassBuilder {
     protected static final String LENGTH_FILTER = "LENGTH_FILTER";
     protected static final String INDEX_BACKWARDS = "indexBackwards";
     protected static final String CAPTURE_PROGRAM = "CAPTURE_PROGRAM";
+    protected static final String DIRECT_CAPTURE_PLAN = "DIRECT_CAPTURE_PLAN";
+    protected static final String DIRECT_CAPTURE_PLAN_LITERALS = "DIRECT_CAPTURE_PLAN_LITERALS";
+    protected static final String SUFFIX_CAPTURE_PLAN = "SUFFIX_CAPTURE_PLAN";
     protected static final String CAPTURE_SUPPORT = "CAPTURE_SUPPORT";
 
     private final FindMethodSpec forwardFindMethodSpec;
@@ -55,6 +58,9 @@ class DFAClassBuilder extends ClassBuilder {
     private final LengthFilter lengthFilter;
     private final Map<Integer, Offset> forwardOffsets;
     private final int groupCount;
+    private final int[] directCapturePlan;
+    private final String directCapturePlanLiterals;
+    private final int[] suffixCapturePlan;
     private final int[] captureProgram;
     private final boolean leftmostLongest;
 
@@ -81,6 +87,9 @@ class DFAClassBuilder extends ClassBuilder {
         this.compilerOptions = options;
         this.forwardOffsets = dfas.forwardOffsets;
         this.groupCount = dfas.groupCount;
+        this.directCapturePlan = dfas.directCapturePlan;
+        this.directCapturePlanLiterals = dfas.directCapturePlanLiterals;
+        this.suffixCapturePlan = dfas.suffixCapturePlan;
         this.captureProgram = dfas.captureProgram;
         this.leftmostLongest = dfas.leftmostLongest;
         // Each DFA gets the byte classes its own transitions need. Specs whose DFAs admit identical partitions share a
@@ -223,6 +232,15 @@ class DFAClassBuilder extends ClassBuilder {
         if (captureProgram != null) {
             addArrayConstant(CAPTURE_PROGRAM, ACC_PRIVATE | ACC_STATIC | ACC_FINAL, captureProgram);
         }
+        else if (directCapturePlan != null) {
+            addArrayConstant(DIRECT_CAPTURE_PLAN, ACC_PRIVATE | ACC_STATIC | ACC_FINAL, directCapturePlan);
+            if (directCapturePlanLiterals != null) {
+                addConstant(DIRECT_CAPTURE_PLAN_LITERALS, CompilerUtil.STRING_DESCRIPTOR, directCapturePlanLiterals);
+            }
+        }
+        else if (suffixCapturePlan != null) {
+            addArrayConstant(SUFFIX_CAPTURE_PLAN, ACC_PRIVATE | ACC_STATIC | ACC_FINAL, suffixCapturePlan);
+        }
         addField(new Field(ACC_PRIVATE | ACC_STATIC | ACC_FINAL, CAPTURE_SUPPORT,
                 "Lcom/justinblank/strings/CaptureSupport;", null, null));
         Block block = addStaticBlock();
@@ -239,9 +257,27 @@ class DFAClassBuilder extends ClassBuilder {
             else {
                 block.operate(ACONST_NULL);
             }
+            if (directCapturePlan != null) {
+                block.readStatic(DIRECT_CAPTURE_PLAN, "[I");
+            }
+            else {
+                block.operate(ACONST_NULL);
+            }
+            if (directCapturePlanLiterals != null) {
+                block.readStatic(DIRECT_CAPTURE_PLAN_LITERALS, CompilerUtil.STRING_DESCRIPTOR);
+            }
+            else {
+                block.operate(ACONST_NULL);
+            }
+            if (suffixCapturePlan != null) {
+                block.readStatic(SUFFIX_CAPTURE_PLAN, "[I");
+            }
+            else {
+                block.operate(ACONST_NULL);
+            }
             block.push(leftmostLongest);
             block.callStatic("create", "com/justinblank/strings/CaptureSupport",
-                    "(I[IZ)Lcom/justinblank/strings/CaptureSupport;");
+                    "(I[I[ILjava/lang/String;[IZ)Lcom/justinblank/strings/CaptureSupport;");
         }
         block.putStatic(CAPTURE_SUPPORT, true, "Lcom/justinblank/strings/CaptureSupport;");
     }
