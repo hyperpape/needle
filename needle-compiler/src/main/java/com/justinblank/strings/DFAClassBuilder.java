@@ -47,6 +47,7 @@ class DFAClassBuilder extends ClassBuilder {
     protected static final String DIRECT_CAPTURE_PLAN_LITERALS = "DIRECT_CAPTURE_PLAN_LITERALS";
     protected static final String SUFFIX_CAPTURE_PLAN = "SUFFIX_CAPTURE_PLAN";
     protected static final String CAPTURE_SUPPORT = "CAPTURE_SUPPORT";
+    protected static final String BACKWARDS_DISTANCE = "BACKWARDS_DISTANCE";
 
     private final FindMethodSpec forwardFindMethodSpec;
     private final FindMethodSpec reversedFindMethodSpec;
@@ -63,6 +64,7 @@ class DFAClassBuilder extends ClassBuilder {
     private final int[] suffixCapturePlan;
     private final int[] captureProgram;
     private final boolean leftmostLongest;
+    private boolean hasBackwardsDistanceConstant;
 
     private final DFAStateTransitions stateTransitions = new DFAStateTransitions();
     /** Per-spec byte-class partitions; null when the DFA cannot use byte classes. */
@@ -160,6 +162,7 @@ class DFAClassBuilder extends ClassBuilder {
         }
 
         addAffixConstants();
+        addBackwardsDistanceConstant();
         addCaptureSupport();
         // TODO: refactor to use compilation policy
         if (suffixSearchFindMethodSpec == null) {
@@ -226,6 +229,26 @@ class DFAClassBuilder extends ClassBuilder {
                 addConstant(INFIX_CONSTANT, CompilerUtil.STRING_DESCRIPTOR, infix);
             });
         }
+    }
+
+    private void addBackwardsDistanceConstant() {
+        if (suffixSearchFindMethodSpec != null || relaxedSuffixFindMethodSpec != null
+                || factorization.canOnlyHaveOneLength()) {
+            return;
+        }
+        int[] distances = reversedFindMethodSpec.dfa.distancesToAccepting();
+        boolean hasDeterminedDistance = false;
+        for (int distance : distances) {
+            if (distance > 0) {
+                hasDeterminedDistance = true;
+                break;
+            }
+        }
+        if (!hasDeterminedDistance) {
+            return;
+        }
+        hasBackwardsDistanceConstant = true;
+        addArrayConstant(BACKWARDS_DISTANCE, ACC_PRIVATE | ACC_STATIC | ACC_FINAL, distances);
     }
 
     private void addCaptureSupport() {
@@ -851,6 +874,12 @@ class DFAClassBuilder extends ClassBuilder {
         } else {
             method.set(MatchingVars.STATE, 0);
         }
+        if (hasBackwardsDistanceConstant) {
+            Expression distance = backwardsDistance();
+            Expression start = sub(plus(read(MatchingVars.INDEX), 1), distance);
+            method.cond(and(noBackwardsMatch(), and(gte(distance, literal(0)), gte(start, read(MatchingVars.LENGTH)))))
+                    .withBody(returnValue(start));
+        }
         method.loop(loopBoundary,
                 List.of(
                         set(MatchingVars.CHAR, DFAMethodComponents.readChar()),
@@ -865,6 +894,7 @@ class DFAClassBuilder extends ClassBuilder {
                         spec.compilationPolicy.useByteClassesForAllStates ? setByteClass(spec) : new NoOpStatement(),
                         spec.compilationPolicy.useByteClassesForAllStates ? buildStateLookupFromByteClass(spec) : buildStateSwitch(spec, -1),
                         DFAMethodComponents.returnLastMatchIfDeadState(),
+                        hasBackwardsDistanceConstant ? backwardsDistanceReturn() : new NoOpStatement(),
                         DFAMethodComponents.setLastMatchIfAccepted(spec),
                         set(MatchingVars.INDEX, sub(read(MatchingVars.INDEX), 1))
                 ));
@@ -872,6 +902,25 @@ class DFAClassBuilder extends ClassBuilder {
         method.returnValue(read(MatchingVars.LAST_MATCH));
 
         return method;
+    }
+
+    private Expression backwardsDistance() {
+        return arrayRead(getStatic(BACKWARDS_DISTANCE, ReferenceType.of(getClassName()), ArrayType.of(Builtin.I)),
+                read(MatchingVars.STATE));
+    }
+
+    private CodeElement backwardsDistanceReturn() {
+        Expression distance = backwardsDistance();
+        Expression start = sub(read(MatchingVars.INDEX), distance);
+        // Only use a determined distance before any match has been accepted. After an acceptance, the remaining
+        // haystack characters need not follow a path to another accepting state, so the distance no longer proves a
+        // match starts there.
+        return cond(and(noBackwardsMatch(), and(gte(distance, literal(0)), gte(start, read(MatchingVars.LENGTH)))))
+                .withBody(returnValue(start));
+    }
+
+    private Expression noBackwardsMatch() {
+        return eq(read(MatchingVars.LAST_MATCH), literal(Integer.MAX_VALUE));
     }
 
     private Optional<Method> generateSingleCharacterReverseScan(FindMethodSpec spec, DFA forwardDFA) {

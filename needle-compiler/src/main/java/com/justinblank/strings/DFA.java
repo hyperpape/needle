@@ -971,6 +971,55 @@ class DFA {
         return false;
     }
 
+    /**
+     * For each state, the length of every path from that state to an accepting state, or -1 when that length is
+     * not uniquely determined (including when no accepting state is reachable).
+     */
+    int[] distancesToAccepting() {
+        List<DFA> states = allStates();
+        int[] distances = new int[states.size()];
+        Arrays.fill(distances, PATH_UNKNOWN);
+        for (int i = 0; i < states.size(); i++) {
+            if (states.get(i).isAccepting()) {
+                distances[i] = 0;
+            }
+        }
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (int i = 0; i < states.size(); i++) {
+                for (var transition : states.get(i).getTransitions()) {
+                    int targetDistance = distances[transition.getRight().getStateNumber()];
+                    if (targetDistance == PATH_UNKNOWN) {
+                        continue;
+                    }
+                    int candidate = targetDistance == PATH_AMBIGUOUS ? PATH_AMBIGUOUS : targetDistance + 1;
+                    if (candidate == PATH_AMBIGUOUS) {
+                        if (distances[i] != PATH_AMBIGUOUS) {
+                            distances[i] = PATH_AMBIGUOUS;
+                            changed = true;
+                        }
+                    } else if (distances[i] == PATH_UNKNOWN) {
+                        distances[i] = candidate;
+                        changed = true;
+                    } else if (distances[i] != PATH_AMBIGUOUS && distances[i] != candidate) {
+                        distances[i] = PATH_AMBIGUOUS;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        for (int i = 0; i < distances.length; i++) {
+            if (distances[i] == PATH_UNKNOWN) {
+                distances[i] = PATH_AMBIGUOUS;
+            }
+        }
+        return distances;
+    }
+
+    private static final int PATH_UNKNOWN = -2;
+    private static final int PATH_AMBIGUOUS = -1;
+
     public boolean canAdvanceFromAcceptingState() {
         for (var state : states) {
             if (state.isAccepting() && !state.transitions.isEmpty()) {

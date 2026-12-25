@@ -1,0 +1,107 @@
+package com.justinblank.strings;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@Timeout(300)
+class BackwardsDistanceTransducerTest {
+
+    private static final AtomicInteger CLASS_COUNTER = new AtomicInteger();
+
+    private static Pattern compile(String regex, int flags) {
+        return DFACompiler.compile(regex, "BackwardsDistance" + CLASS_COUNTER.incrementAndGet(), flags);
+    }
+
+    private static void assertSameSpansAsJdk(String regex, String input, int flags) {
+        Pattern pattern = compile(regex, flags);
+        java.util.regex.Pattern jdkPattern = java.util.regex.Pattern.compile(regex, flags);
+        Matcher matcher = pattern.matcher(input);
+        java.util.regex.Matcher jdkMatcher = jdkPattern.matcher(input);
+        while (jdkMatcher.find()) {
+            assertTrue(matcher.find(), regex + " on \"" + input + "\": stopped before " + jdkMatcher.start() + "," + jdkMatcher.end());
+            assertEquals(jdkMatcher.start(), matcher.start(), regex + " on \"" + input + "\": start");
+            assertEquals(jdkMatcher.end(), matcher.end(), regex + " on \"" + input + "\": end");
+        }
+        assertFalse(matcher.find(), regex + " on \"" + input + "\": extra match " + matcher.start() + "," + matcher.end());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "abc|de, abcde",
+            "abc|de, xxdeabc",
+            "abc|de, a",
+            "Sherlock|Holmes, xxSherlockHolmes",
+            "Sherlock|Holmes, HolmesSherlock",
+            "https?|ftps?|php, httphttpsftpsftpphp",
+            "https?|ftps?|php, xxftp",
+            "file=(https?|ftps?|php), file=httpfile=httpsfile=ftpsfile=ftpfile=php",
+            "[a-z]{3}foo|[0-9]{4}bar, abcfoo1234barxxabcfoo",
+            "[a-z]{3}foo|[0-9]{4}bar, 1234bar",
+            "foo|headfoo, fooheadfooxfoo",
+            "A|BA, BABA",
+            "'a{1,4}', aaaaabaaaa",
+            "'(A|B){1,2}', ABBA",
+            "(ab|a)cd, xabcdacd",
+            "a(bc|def), abcdef",
+            "(abc|de), ABCde",
+            "a|aa, aaaa",
+            "'((AB)|(BA)){1,2}', AAABA",
+            "'((AB)|(CD)){1,2}AB', AAAADABAB",
+            "'[A-Za-z]{2,4}ing', testingxing",
+            "abc.*xyz, abcxxxyzabcxyz"
+    })
+    void matchesJdk(String regex, String input) {
+        assertSameSpansAsJdk(regex, input, 0);
+    }
+
+    @Test
+    void caseInsensitiveSpans() {
+        assertSameSpansAsJdk("(abc|de)", "xxABCde", 2);
+        assertSameSpansAsJdk("(https?|ftps?|php)", "xxHtTpSs", 2);
+    }
+
+    @Test
+    void reversedDfaDistancesAreDetermined() {
+        DFA reversed = DFA.createDFA("kcolrehS|semloH");
+        int[] distances = reversed.distancesToAccepting();
+        assertEquals(7, distances[reversed.after("k").orElseThrow().getStateNumber()]);
+        assertEquals(5, distances[reversed.after("s").orElseThrow().getStateNumber()]);
+        assertEquals(-1, distances[reversed.getStateNumber()]);
+
+        DFA fixed = DFA.createDFA("abc");
+        assertEquals(3, fixed.distancesToAccepting()[fixed.getStateNumber()]);
+
+        DFA ambiguous = DFA.createDFA("a|aa");
+        assertEquals(-1, ambiguous.distancesToAccepting()[ambiguous.getStateNumber()]);
+    }
+
+    @Test
+    void emitsBackwardsDistanceTableInsteadOfTailLiteralConstants() throws Exception {
+        Pattern pattern = compile("Sherlock|Holmes", 0);
+        Class<?> matcherClass = pattern.matcher("").getClass();
+        assertTrue(matcherClass.getDeclaredField("BACKWARDS_DISTANCE").getType() == int[].class);
+    }
+
+    @Test
+    void searchStartingMidCandidateRejectsEarlierLongerMatch() {
+        Pattern pattern = compile("A|BA", 0);
+        var matcher = pattern.matcher("BA");
+        assertTrue(matcher.find(1, 2));
+        assertEquals(1, matcher.start());
+        assertEquals(2, matcher.end());
+
+        Pattern quoted = compile("foo|headfoo", 0);
+        var quotedMatcher = quoted.matcher("headfoo");
+        assertTrue(quotedMatcher.find(4, 7));
+        assertEquals(4, quotedMatcher.start());
+        assertEquals(7, quotedMatcher.end());
+    }
+}
