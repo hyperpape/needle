@@ -128,7 +128,7 @@ public class DFACompiler {
                 && !dfa.backwardsMatchFromSuffixCanMissEarlierMatches()) {
             relaxedSuffixFindMethodSpec = new FindMethodSpec(dfaReversedSearch, FindMethodSpec.RELAXED_SUFFIX_SEARCH, false, factorization, CharacterDistribution.DEFAULT);
         }
-        if (suffixSearchFindMethodSpec == null && relaxedSuffixFindMethodSpec == null && !factorization.canOnlyHaveOneLength()) {
+        if (suffixSearchFindMethodSpec == null && relaxedSuffixFindMethodSpec == null) {
             DFA transducerStart = dfaReversed;
             boolean suffixSkipped = false;
             if (sharedSuffix.isPresent()) {
