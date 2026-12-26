@@ -1063,27 +1063,70 @@ class DFA {
             }
         }
         boolean[] ignoredTransitions = new boolean[oldStates.size()];
+        boolean[] partialStates = new boolean[oldStates.size()];
         for (int i = 0; i < oldStates.size(); i++) {
             ignoredTransitions[i] = distances[i] >= 0 && !reachableAfterAccepting[i];
+            partialStates[i] = !reachableAfterAccepting[i] && distances[i] < 0 && !oldStates.get(i).isAccepting();
         }
 
         Map<String, Integer> initialClasses = new LinkedHashMap<>();
         int[] classes = new int[oldStates.size()];
         for (int i = 0; i < oldStates.size(); i++) {
-            String key = distances[i] + "|" + oldStates.get(i).isAccepting() + "|" + ignoredTransitions[i];
+            String key = distances[i] + "|" + oldStates.get(i).isAccepting() + "|"
+                    + ignoredTransitions[i] + "|" + partialStates[i];
             classes[i] = initialClasses.computeIfAbsent(key, k -> initialClasses.size());
         }
         int classCount = initialClasses.size();
         while (true) {
+            List<List<Integer>> membersByCurrentClass = new ArrayList<>(classCount);
+            for (int c = 0; c < classCount; c++) {
+                membersByCurrentClass.add(new ArrayList<>());
+            }
+            for (int i = 0; i < oldStates.size(); i++) {
+                membersByCurrentClass.get(classes[i]).add(i);
+            }
             Map<String, Integer> refinedClasses = new LinkedHashMap<>();
             int[] nextClasses = new int[oldStates.size()];
-            for (int i = 0; i < oldStates.size(); i++) {
-                StringBuilder key = new StringBuilder();
-                key.append(classes[i]);
-                if (!ignoredTransitions[i]) {
-                    key.append('|').append(transducerTransitionSignature(oldStates.get(i), classes));
+            for (int c = 0; c < classCount; c++) {
+                List<Integer> members = membersByCurrentClass.get(c);
+                if (partialStates[members.get(0)]) {
+                    // Before the first acceptance, undefined transitions are don't-cares: the input is guaranteed to
+                    // continue along an accepting path. Merge states unless they define conflicting transitions on
+                    // the same character.
+                    List<List<Integer>> colors = new ArrayList<>();
+                    for (int idx : members) {
+                        int assigned = -1;
+                        for (int color = 0; color < colors.size(); color++) {
+                            boolean compatible = true;
+                            for (int other : colors.get(color)) {
+                                if (partialStatesConflict(oldStates.get(idx), oldStates.get(other), classes)) {
+                                    compatible = false;
+                                    break;
+                                }
+                            }
+                            if (compatible) {
+                                assigned = color;
+                                break;
+                            }
+                        }
+                        if (assigned == -1) {
+                            assigned = colors.size();
+                            colors.add(new ArrayList<>());
+                        }
+                        colors.get(assigned).add(idx);
+                        String key = c + ":" + assigned;
+                        nextClasses[idx] = refinedClasses.computeIfAbsent(key, k -> refinedClasses.size());
+                    }
+                } else {
+                    for (int idx : members) {
+                        StringBuilder key = new StringBuilder();
+                        key.append(c);
+                        if (!ignoredTransitions[idx]) {
+                            key.append('|').append(transducerTransitionSignature(oldStates.get(idx), classes));
+                        }
+                        nextClasses[idx] = refinedClasses.computeIfAbsent(key.toString(), k -> refinedClasses.size());
+                    }
                 }
-                nextClasses[i] = refinedClasses.computeIfAbsent(key.toString(), k -> refinedClasses.size());
             }
             classes = nextClasses;
             if (refinedClasses.size() == classCount) {
@@ -1092,6 +1135,13 @@ class DFA {
             classCount = refinedClasses.size();
         }
 
+        List<List<Integer>> membersByClass = new ArrayList<>(classCount);
+        for (int c = 0; c < classCount; c++) {
+            membersByClass.add(new ArrayList<>());
+        }
+        for (int i = 0; i < oldStates.size(); i++) {
+            membersByClass.get(classes[i]).add(i);
+        }
         int[] representativeByClass = new int[classCount];
         Arrays.fill(representativeByClass, -1);
         for (int i = 0; i < oldStates.size(); i++) {
@@ -1102,11 +1152,25 @@ class DFA {
         int[] classDistance = new int[classCount];
         boolean[] classAccepting = new boolean[classCount];
         boolean[] classIgnored = new boolean[classCount];
+        List<List<int[]>> classTransitions = new ArrayList<>(classCount);
         for (int c = 0; c < classCount; c++) {
             int stateNumber = representativeByClass[c];
             classDistance[c] = distances[stateNumber];
             classAccepting[c] = oldStates.get(stateNumber).isAccepting();
             classIgnored[c] = ignoredTransitions[stateNumber];
+            List<int[]> rawTransitions = new ArrayList<>();
+            if (!classIgnored[c]) {
+                for (int idx : membersByClass.get(c)) {
+                    for (var transition : oldStates.get(idx).getTransitions()) {
+                        rawTransitions.add(new int[] {
+                                transition.getLeft().getStart(),
+                                transition.getLeft().getEnd(),
+                                classes[transition.getRight().stateNumber]
+                        });
+                    }
+                }
+            }
+            classTransitions.add(normalizeTransducerTransitions(rawTransitions));
         }
 
         int startClass = classes[startState.stateNumber];
@@ -1138,9 +1202,8 @@ class DFA {
                 continue;
             }
             expanded[stateClass] = true;
-            DFA representative = oldStates.get(representativeByClass[stateClass]);
-            for (var transition : representative.getTransitions()) {
-                int targetClass = classes[transition.getRight().stateNumber];
+            for (int[] transition : classTransitions.get(stateClass)) {
+                int targetClass = transition[2];
                 int nextMode;
                 if (effectiveMode == 1) {
                     nextMode = 1;
@@ -1184,15 +1247,78 @@ class DFA {
                 continue;
             }
             DFA source = newStatesByClass[c];
-            DFA representative = oldStates.get(representativeByClass[c]);
-            for (var transition : representative.getTransitions()) {
-                int targetClass = classes[transition.getRight().stateNumber];
-                source.addTransition(transition.getLeft(), newStatesByClass[targetClass]);
+            for (int[] transition : classTransitions.get(c)) {
+                source.addTransition(CharRange.of((char) transition[0], (char) transition[1]),
+                        newStatesByClass[transition[2]]);
             }
         }
         newRoot.cachedBackwardsDistances = newDistances;
         newRoot.backwardsSuffixSkipped = suffixSkipped;
         return newRoot;
+    }
+
+    private static boolean partialStatesConflict(DFA left, DFA right, int[] classes) {
+        var leftTransitions = left.getTransitions();
+        var rightTransitions = right.getTransitions();
+        int i = 0;
+        int j = 0;
+        while (i < leftTransitions.size() && j < rightTransitions.size()) {
+            CharRange leftRange = leftTransitions.get(i).getLeft();
+            CharRange rightRange = rightTransitions.get(j).getLeft();
+            if (leftRange.getEnd() < rightRange.getStart()) {
+                i++;
+                continue;
+            }
+            if (rightRange.getEnd() < leftRange.getStart()) {
+                j++;
+                continue;
+            }
+            int leftClass = classes[leftTransitions.get(i).getRight().stateNumber];
+            int rightClass = classes[rightTransitions.get(j).getRight().stateNumber];
+            if (leftClass != rightClass) {
+                return true;
+            }
+            if (leftRange.getEnd() < rightRange.getEnd()) {
+                i++;
+            } else if (rightRange.getEnd() < leftRange.getEnd()) {
+                j++;
+            } else {
+                i++;
+                j++;
+            }
+        }
+        return false;
+    }
+
+    private static List<int[]> normalizeTransducerTransitions(List<int[]> transitions) {
+        transitions.sort((left, right) -> {
+            if (left[0] != right[0]) {
+                return Integer.compare(left[0], right[0]);
+            }
+            if (left[1] != right[1]) {
+                return Integer.compare(left[1], right[1]);
+            }
+            return Integer.compare(left[2], right[2]);
+        });
+        List<int[]> normalized = new ArrayList<>();
+        for (int[] transition : transitions) {
+            if (normalized.isEmpty()) {
+                normalized.add(new int[] {transition[0], transition[1], transition[2]});
+                continue;
+            }
+            int[] previous = normalized.get(normalized.size() - 1);
+            if (transition[0] <= previous[1]) {
+                if (transition[2] != previous[2]) {
+                    throw new IllegalStateException("Conflicting transducer transitions for the same character");
+                }
+                previous[1] = Math.max(previous[1], transition[1]);
+            } else if (transition[0] == previous[1] + 1 && transition[2] == previous[2]) {
+                previous[1] = transition[1];
+            } else {
+                normalized.add(new int[] {transition[0], transition[1], transition[2]});
+            }
+        }
+        return normalized;
     }
 
     private static void markTransducerState(int stateClass, int mode, boolean[] reachableMode0,

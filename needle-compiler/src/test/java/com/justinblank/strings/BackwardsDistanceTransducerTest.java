@@ -104,7 +104,7 @@ class BackwardsDistanceTransducerTest {
 
         DFA names = DFACompiler.buildDFAs("Sherlock|Holmes|Watson|Irene|Adler|John|Baker", options)
                 .reversedFindMethodSpec.dfa;
-        assertEquals(6, names.statesCount());
+        assertEquals(5, names.statesCount());
 
         Class<?> matcherClass = compile("anywhere|somewhere", 0).matcher("").getClass();
         assertThrows(NoSuchMethodException.class,

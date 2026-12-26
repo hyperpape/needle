@@ -2,18 +2,14 @@ digraph {
 rankdir=LR
 node [shape = doublecircle]; ;
 node [shape = circle];
-3 [label="3 (d=2)"];
-0 -> 1[label="0-9"];
-0 -> 1[label="A-Z"];
-0 -> 1[label="_"];
-0 -> 1[label="a-z"];
-1 -> 2[label="\t-\r"];
-1 -> 2[label=" "];
-1 -> 1[label="0-9"];
-1 -> 1[label="A-Z"];
-1 -> 1[label="_"];
-1 -> 1[label="a-z"];
-2 -> 2[label="\t-\r"];
-2 -> 2[label=" "];
-2 -> 3[label="e"];
+2 [label="2 (d=2)"];
+0 -> 1[label="\t-\r"];
+0 -> 1[label=" "];
+0 -> 0[label="0-9"];
+0 -> 0[label="A-Z"];
+0 -> 0[label="_"];
+0 -> 0[label="a-z"];
+1 -> 1[label="\t-\r"];
+1 -> 1[label=" "];
+1 -> 2[label="e"];
 }
