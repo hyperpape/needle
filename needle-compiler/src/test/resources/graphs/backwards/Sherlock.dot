@@ -1,0 +1,22 @@
+digraph {
+rankdir=LR
+node [shape = doublecircle]; 8 ;
+node [shape = circle];
+0 [label="0 (d=8)"];
+1 [label="1 (d=7)"];
+2 [label="2 (d=6)"];
+3 [label="3 (d=5)"];
+4 [label="4 (d=4)"];
+5 [label="5 (d=3)"];
+6 [label="6 (d=2)"];
+7 [label="7 (d=1)"];
+8 [label="8 (d=0)"];
+0 -> 1[label="k"];
+1 -> 2[label="c"];
+2 -> 3[label="o"];
+3 -> 4[label="l"];
+4 -> 5[label="r"];
+5 -> 6[label="e"];
+6 -> 7[label="h"];
+7 -> 8[label="S"];
+}

@@ -112,7 +112,6 @@ public class DFACompiler {
 
         var forwardFindMethodSpec = new FindMethodSpec(dfa, FindMethodSpec.MATCHES, true, factorization, CharacterDistribution.DEFAULT);
         var containedInFindMethodSpec = new FindMethodSpec(containedInDFA, FindMethodSpec.CONTAINEDIN, true, factorization, CharacterDistribution.DEFAULT);
-        var reversedFindMethodSpec = new FindMethodSpec(dfaReversed, FindMethodSpec.BACKWARDS, false, factorization, CharacterDistribution.DEFAULT);
         var dfaSearchFindMethodSpec = new FindMethodSpec(dfaSearch, FindMethodSpec.FORWARDS, true, factorization, CharacterDistribution.DEFAULT);
         FindMethodSpec suffixSearchFindMethodSpec = null;
         // If the suffix can only ever occur in a match as the final characters, we can do a fast match backwards from the suffix without searching forwards
@@ -129,6 +128,19 @@ public class DFACompiler {
                 && !dfa.backwardsMatchFromSuffixCanMissEarlierMatches()) {
             relaxedSuffixFindMethodSpec = new FindMethodSpec(dfaReversedSearch, FindMethodSpec.RELAXED_SUFFIX_SEARCH, false, factorization, CharacterDistribution.DEFAULT);
         }
+        if (suffixSearchFindMethodSpec == null && relaxedSuffixFindMethodSpec == null && !factorization.canOnlyHaveOneLength()) {
+            DFA transducerStart = dfaReversed;
+            boolean suffixSkipped = false;
+            if (sharedSuffix.isPresent()) {
+                Optional<DFA> afterSuffix = dfaReversed.after(StringUtils.reverse(sharedSuffix.get()));
+                if (afterSuffix.isPresent()) {
+                    transducerStart = afterSuffix.get();
+                    suffixSkipped = true;
+                }
+            }
+            dfaReversed = dfaReversed.buildBackwardsTransducer(transducerStart, suffixSkipped);
+        }
+        var reversedFindMethodSpec = new FindMethodSpec(dfaReversed, FindMethodSpec.BACKWARDS, false, factorization, CharacterDistribution.DEFAULT);
         return new DFAs(forwardFindMethodSpec, reversedFindMethodSpec, containedInFindMethodSpec, dfaSearchFindMethodSpec, suffixSearchFindMethodSpec, relaxedSuffixFindMethodSpec, factorization, lengthFilter,
                 groupCount, directCapturePlan, directCapturePlanLiterals, suffixCapturePlan, captureProgram, leftmostLongest);
     }

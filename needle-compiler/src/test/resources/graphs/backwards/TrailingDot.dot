@@ -1,0 +1,15 @@
+digraph {
+rankdir=LR
+node [shape = doublecircle]; 1 ;
+node [shape = circle];
+0 -> 0[label="\u000-\t"];
+0 -> 0[label="\u00b-\f"];
+0 -> 0[label="\u00e-`"];
+0 -> 1[label="a"];
+0 -> 0[label="b-\uffff"];
+1 -> 0[label="\u000-\t"];
+1 -> 0[label="\u00b-\f"];
+1 -> 0[label="\u00e-`"];
+1 -> 1[label="a"];
+1 -> 0[label="b-\uffff"];
+}

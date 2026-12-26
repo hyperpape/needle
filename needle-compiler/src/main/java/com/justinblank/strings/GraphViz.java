@@ -16,6 +16,10 @@ public class GraphViz {
 
 
     public static String toGraphviz(DFA dfa) {
+        return toGraphviz(dfa, null);
+    }
+
+    public static String toGraphviz(DFA dfa, int[] distances) {
         // TODO: before making this part of the public API/tooling, find proper way to test this code
         var graphSb = new StringBuilder();
         graphSb.append("digraph {\n");
@@ -28,6 +32,14 @@ public class GraphViz {
         }
         graphSb.append(";\n");
         graphSb.append("node [shape = circle];").append("\n");
+        if (distances != null) {
+            for (int stateNumber = 0; stateNumber < distances.length; stateNumber++) {
+                if (distances[stateNumber] >= 0) {
+                    graphSb.append(stateNumber).append(" [label=\"").append(stateNumber)
+                            .append(" (d=").append(distances[stateNumber]).append(")\"];\n");
+                }
+            }
+        }
 
         appendStateTransitions(dfa, graphSb);
 

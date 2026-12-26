@@ -37,6 +37,7 @@ class SnapshotTests {
 
     private static final List<Pair<String, String>> LARGE_EXAMPLES = new ArrayList<>();
     static final String SNAPSHOT_PATH = "src/test/resources/snapshots/";
+    static final String BACKWARDS_GRAPH_PATH = "src/test/resources/graphs/backwards/";
 
     static {
         // Should compile to indexOf
@@ -92,6 +93,20 @@ class SnapshotTests {
     void recordExamples() throws IOException {
         for (var pair : EXAMPLES) {
             Precompile.precompile(pair.getLeft(), pair.getRight(), new File(SNAPSHOT_PATH));
+        }
+    }
+
+    @Order(1)
+    @EnabledIfSystemProperty(named = "needle.recordSnapshots", matches = "true")
+    @Test
+    void dumpBackwardsDfaGraphs() throws IOException {
+        Files.createDirectories(Path.of(BACKWARDS_GRAPH_PATH));
+        var compilationOptions = CompilerOptions.defaultOptions();
+        for (var pair : EXAMPLES) {
+            var dfas = DFACompiler.buildDFAs(pair.getLeft(), compilationOptions);
+            var dfa = dfas.reversedFindMethodSpec.dfa;
+            var graph = GraphViz.toGraphviz(dfa, dfa.distancesToAccepting());
+            Files.writeString(Path.of(BACKWARDS_GRAPH_PATH + pair.getRight() + ".dot"), graph);
         }
     }
 

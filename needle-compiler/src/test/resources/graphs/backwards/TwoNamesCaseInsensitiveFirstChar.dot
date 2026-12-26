@@ -1,0 +1,9 @@
+digraph {
+rankdir=LR
+node [shape = doublecircle]; ;
+node [shape = circle];
+1 [label="1 (d=7)"];
+2 [label="2 (d=5)"];
+0 -> 1[label="k"];
+0 -> 2[label="s"];
+}

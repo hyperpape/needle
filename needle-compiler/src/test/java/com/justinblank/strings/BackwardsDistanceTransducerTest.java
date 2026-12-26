@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Timeout(300)
@@ -81,6 +82,33 @@ class BackwardsDistanceTransducerTest {
 
         DFA ambiguous = DFA.createDFA("a|aa");
         assertEquals(-1, ambiguous.distancesToAccepting()[ambiguous.getStateNumber()]);
+    }
+
+    @Test
+    void collapsesDiamondStatesInBackwardsTransducer() {
+        DFA dfa = DFA.createDFA("dac|dbd|x");
+        int before = dfa.statesCount();
+        DFA transducer = dfa.buildBackwardsTransducer(dfa, false);
+        assertTrue(transducer.statesCount() < before);
+        int[] distances = transducer.distancesToAccepting();
+        assertEquals(2, distances[transducer.after("d").orElseThrow().getStateNumber()]);
+        assertEquals(-1, distances[transducer.getStateNumber()]);
+    }
+
+    @Test
+    void transducerKeepsOnlyRuntimeReachableStates() {
+        var options = CompilerOptions.defaultOptions();
+        DFA anywhere = DFACompiler.buildDFAs("anywhere|somewhere", options).reversedFindMethodSpec.dfa;
+        assertEquals(3, anywhere.statesCount());
+        assertTrue(anywhere.isBackwardsSuffixSkipped());
+
+        DFA names = DFACompiler.buildDFAs("Sherlock|Holmes|Watson|Irene|Adler|John|Baker", options)
+                .reversedFindMethodSpec.dfa;
+        assertEquals(6, names.statesCount());
+
+        Class<?> matcherClass = compile("anywhere|somewhere", 0).matcher("").getClass();
+        assertThrows(NoSuchMethodException.class,
+                () -> matcherClass.getDeclaredMethod("wasAcceptedBackwards", int.class));
     }
 
     @Test

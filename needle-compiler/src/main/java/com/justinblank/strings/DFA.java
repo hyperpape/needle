@@ -19,6 +19,8 @@ class DFA {
     private DFA root;
     // Only populated on the root
     private List<DFA> states;
+    private int[] cachedBackwardsDistances;
+    private boolean backwardsSuffixSkipped;
     private List<Pair<CharRange, DFA>> transitions = new ArrayList<>();
 
     static DFA root(boolean accepting) {
@@ -976,6 +978,13 @@ class DFA {
      * not uniquely determined (including when no accepting state is reachable).
      */
     int[] distancesToAccepting() {
+        if (root.cachedBackwardsDistances != null) {
+            return root.cachedBackwardsDistances.clone();
+        }
+        return computeDistancesToAccepting();
+    }
+
+    private int[] computeDistancesToAccepting() {
         List<DFA> states = allStates();
         int[] distances = new int[states.size()];
         Arrays.fill(distances, PATH_UNKNOWN);
@@ -1019,6 +1028,214 @@ class DFA {
 
     private static final int PATH_UNKNOWN = -2;
     private static final int PATH_AMBIGUOUS = -1;
+
+    boolean isBackwardsSuffixSkipped() {
+        return root.backwardsSuffixSkipped;
+    }
+
+    /**
+     * Build the backwards transducer rooted at {@code startState}, minimizing it over states with the same output and
+     * equivalent transitions, then retaining only states reachable before the scan terminates on a determined output
+     * or dead transition.
+     */
+    DFA buildBackwardsTransducer(DFA startState, boolean suffixSkipped) {
+        int[] distances = computeDistancesToAccepting();
+        List<DFA> oldStates = new ArrayList<>(states);
+        boolean[] reachableAfterAccepting = new boolean[oldStates.size()];
+        boolean canAdvance = canAdvanceFromAcceptingState();
+        if (canAdvance) {
+            Deque<DFA> queue = new ArrayDeque<>();
+            for (DFA state : oldStates) {
+                if (state.isAccepting()) {
+                    reachableAfterAccepting[state.stateNumber] = true;
+                    queue.add(state);
+                }
+            }
+            while (!queue.isEmpty()) {
+                DFA state = queue.poll();
+                for (var transition : state.getTransitions()) {
+                    DFA target = transition.getRight();
+                    if (!reachableAfterAccepting[target.stateNumber]) {
+                        reachableAfterAccepting[target.stateNumber] = true;
+                        queue.add(target);
+                    }
+                }
+            }
+        }
+        boolean[] ignoredTransitions = new boolean[oldStates.size()];
+        for (int i = 0; i < oldStates.size(); i++) {
+            ignoredTransitions[i] = distances[i] >= 0 && !reachableAfterAccepting[i];
+        }
+
+        Map<String, Integer> initialClasses = new LinkedHashMap<>();
+        int[] classes = new int[oldStates.size()];
+        for (int i = 0; i < oldStates.size(); i++) {
+            String key = distances[i] + "|" + oldStates.get(i).isAccepting() + "|" + ignoredTransitions[i];
+            classes[i] = initialClasses.computeIfAbsent(key, k -> initialClasses.size());
+        }
+        int classCount = initialClasses.size();
+        while (true) {
+            Map<String, Integer> refinedClasses = new LinkedHashMap<>();
+            int[] nextClasses = new int[oldStates.size()];
+            for (int i = 0; i < oldStates.size(); i++) {
+                StringBuilder key = new StringBuilder();
+                key.append(classes[i]);
+                if (!ignoredTransitions[i]) {
+                    key.append('|').append(transducerTransitionSignature(oldStates.get(i), classes));
+                }
+                nextClasses[i] = refinedClasses.computeIfAbsent(key.toString(), k -> refinedClasses.size());
+            }
+            classes = nextClasses;
+            if (refinedClasses.size() == classCount) {
+                break;
+            }
+            classCount = refinedClasses.size();
+        }
+
+        int[] representativeByClass = new int[classCount];
+        Arrays.fill(representativeByClass, -1);
+        for (int i = 0; i < oldStates.size(); i++) {
+            if (representativeByClass[classes[i]] == -1) {
+                representativeByClass[classes[i]] = i;
+            }
+        }
+        int[] classDistance = new int[classCount];
+        boolean[] classAccepting = new boolean[classCount];
+        boolean[] classIgnored = new boolean[classCount];
+        for (int c = 0; c < classCount; c++) {
+            int stateNumber = representativeByClass[c];
+            classDistance[c] = distances[stateNumber];
+            classAccepting[c] = oldStates.get(stateNumber).isAccepting();
+            classIgnored[c] = ignoredTransitions[stateNumber];
+        }
+
+        int startClass = classes[startState.stateNumber];
+        boolean[] reachableMode0 = new boolean[classCount];
+        boolean[] reachableMode1 = new boolean[classCount];
+        boolean[] expanded = new boolean[classCount];
+        Deque<int[]> queue = new ArrayDeque<>();
+        int startMode = oldStates.get(startState.stateNumber).isAccepting() ? 1 : 0;
+        markTransducerState(startClass, startMode, reachableMode0, reachableMode1, queue);
+        while (!queue.isEmpty()) {
+            int[] entry = queue.poll();
+            int stateClass = entry[0];
+            int mode = entry[1];
+            if (classIgnored[stateClass]) {
+                continue;
+            }
+            int effectiveMode = mode;
+            if (mode == 0) {
+                if (classDistance[stateClass] >= 0) {
+                    continue;
+                }
+                if (classAccepting[stateClass]) {
+                    if (!canAdvance) {
+                        continue;
+                    }
+                    effectiveMode = 1;
+                }
+            } else if (classAccepting[stateClass] && !canAdvance) {
+                continue;
+            }
+            expanded[stateClass] = true;
+            DFA representative = oldStates.get(representativeByClass[stateClass]);
+            for (var transition : representative.getTransitions()) {
+                int targetClass = classes[transition.getRight().stateNumber];
+                int nextMode;
+                if (effectiveMode == 1) {
+                    nextMode = 1;
+                } else if (classDistance[targetClass] >= 0) {
+                    nextMode = 0;
+                } else if (classAccepting[targetClass]) {
+                    nextMode = canAdvance ? 1 : 0;
+                } else {
+                    nextMode = 0;
+                }
+                markTransducerState(targetClass, nextMode, reachableMode0, reachableMode1, queue);
+            }
+        }
+
+        List<Integer> otherKeptClasses = new ArrayList<>();
+        for (int c = 0; c < classCount; c++) {
+            if ((reachableMode0[c] || reachableMode1[c]) && c != startClass) {
+                otherKeptClasses.add(c);
+            }
+        }
+        otherKeptClasses.sort(Comparator.comparingInt(c -> representativeByClass[c]));
+
+        DFA newRoot = DFA.root(classAccepting[startClass]);
+        DFA[] newStatesByClass = new DFA[classCount];
+        List<Integer> orderedClasses = new ArrayList<>();
+        orderedClasses.add(startClass);
+        orderedClasses.addAll(otherKeptClasses);
+        int[] newDistances = new int[orderedClasses.size()];
+        int nextStateNumber = 1;
+        for (int i = 0; i < orderedClasses.size(); i++) {
+            int c = orderedClasses.get(i);
+            newDistances[i] = classDistance[c];
+            if (i == 0) {
+                newStatesByClass[c] = newRoot;
+            } else {
+                newStatesByClass[c] = new DFA(newRoot, classAccepting[c], nextStateNumber++);
+            }
+        }
+        for (int c : orderedClasses) {
+            if (!expanded[c]) {
+                continue;
+            }
+            DFA source = newStatesByClass[c];
+            DFA representative = oldStates.get(representativeByClass[c]);
+            for (var transition : representative.getTransitions()) {
+                int targetClass = classes[transition.getRight().stateNumber];
+                source.addTransition(transition.getLeft(), newStatesByClass[targetClass]);
+            }
+        }
+        newRoot.cachedBackwardsDistances = newDistances;
+        newRoot.backwardsSuffixSkipped = suffixSkipped;
+        return newRoot;
+    }
+
+    private static void markTransducerState(int stateClass, int mode, boolean[] reachableMode0,
+                                            boolean[] reachableMode1, Deque<int[]> queue) {
+        boolean[] visited = mode == 0 ? reachableMode0 : reachableMode1;
+        if (!visited[stateClass]) {
+            visited[stateClass] = true;
+            queue.add(new int[] {stateClass, mode});
+        }
+    }
+
+    private static String transducerTransitionSignature(DFA state, int[] classes) {
+        List<int[]> intervals = new ArrayList<>();
+        int next = 0;
+        for (var transition : state.getTransitions()) {
+            int start = transition.getLeft().getStart();
+            int end = transition.getLeft().getEnd();
+            if (start > next) {
+                addSignatureInterval(intervals, next, start - 1, -1);
+            }
+            addSignatureInterval(intervals, start, end, classes[transition.getRight().stateNumber]);
+            next = end + 1;
+        }
+        if (next <= Character.MAX_VALUE) {
+            addSignatureInterval(intervals, next, Character.MAX_VALUE, -1);
+        }
+        StringBuilder signature = new StringBuilder();
+        for (int[] interval : intervals) {
+            signature.append(interval[0]).append('-').append(interval[1]).append(':').append(interval[2]).append(';');
+        }
+        return signature.toString();
+    }
+
+    private static void addSignatureInterval(List<int[]> intervals, int start, int end, int targetClass) {
+        if (!intervals.isEmpty()) {
+            int[] previous = intervals.get(intervals.size() - 1);
+            if (previous[1] + 1 == start && previous[2] == targetClass) {
+                previous[1] = end;
+                return;
+            }
+        }
+        intervals.add(new int[] {start, end, targetClass});
+    }
 
     public boolean canAdvanceFromAcceptingState() {
         for (var state : states) {
