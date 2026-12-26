@@ -19,7 +19,7 @@ class GraphVizTest {
     @Test
     void graphWithoutAcceptingStatesIsValid() {
         var dfa = DFA.createDFA("abc");
-        var transducer = dfa.buildBackwardsTransducer(dfa, false);
+        var transducer = dfa.buildBackwardsTransducer(dfa, 0);
         var string = GraphViz.toGraphviz(transducer, transducer.distancesToAccepting());
         assertFalse(string.contains("; ;"));
     }

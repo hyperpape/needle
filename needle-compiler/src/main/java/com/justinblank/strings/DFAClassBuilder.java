@@ -863,23 +863,22 @@ class DFAClassBuilder extends ClassBuilder {
 
         var loopBoundary = gte(read(MatchingVars.INDEX), read(MatchingVars.LENGTH));
 
-        if (shouldSeekBackwards(spec)) {
+        if (spec.dfa.backwardsIndexOffset() != 0) {
+            method.set(MatchingVars.INDEX, sub(read(MatchingVars.INDEX), spec.dfa.backwardsIndexOffset()));
+            method.set(MatchingVars.STATE, 0);
+            if (spec.dfa.isAccepting()) {
+                method.set(MatchingVars.LAST_MATCH, plus(read(MatchingVars.INDEX), 1));
+            }
+        } else if (shouldSeekBackwards(spec)) {
             var suffix = spec.compilationPolicy.getSuffix().get();
+            var postSuffixState = spec.dfa.after(StringUtils.reverse(suffix)).orElseThrow(()
+                    -> new IllegalStateException("No DFA state available after consuming suffix. This should be impossible"));
+            int state = postSuffixState.getStateNumber();
             method.set(MatchingVars.INDEX, sub(read(MatchingVars.INDEX), suffix.length()));
-            if (spec.dfa.isBackwardsSuffixSkipped()) {
-                method.set(MatchingVars.STATE, 0);
-                if (spec.dfa.isAccepting()) {
-                    method.set(MatchingVars.LAST_MATCH, plus(read(MatchingVars.INDEX), 1));
-                }
-            } else {
-                var postSuffixState = spec.dfa.after(StringUtils.reverse(suffix)).orElseThrow(()
-                        -> new IllegalStateException("No DFA state available after consuming suffix. This should be impossible"));
-                int state = postSuffixState.getStateNumber();
-                method.set(MatchingVars.STATE, state);
-                if (postSuffixState.isAccepting()) {
-                    // awkward--because of the way we're updating the index we have to back off by one
-                    method.set(MatchingVars.LAST_MATCH, plus(read(MatchingVars.INDEX), 1));
-                }
+            method.set(MatchingVars.STATE, state);
+            if (postSuffixState.isAccepting()) {
+                // awkward--because of the way we're updating the index we have to back off by one
+                method.set(MatchingVars.LAST_MATCH, plus(read(MatchingVars.INDEX), 1));
             }
         } else {
             method.set(MatchingVars.STATE, 0);

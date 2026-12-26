@@ -20,7 +20,7 @@ class DFA {
     // Only populated on the root
     private List<DFA> states;
     private int[] cachedBackwardsDistances;
-    private boolean backwardsSuffixSkipped;
+    private int backwardsIndexOffset;
     private List<Pair<CharRange, DFA>> transitions = new ArrayList<>();
 
     static DFA root(boolean accepting) {
@@ -1029,8 +1029,48 @@ class DFA {
     private static final int PATH_UNKNOWN = -2;
     private static final int PATH_AMBIGUOUS = -1;
 
-    boolean isBackwardsSuffixSkipped() {
-        return root.backwardsSuffixSkipped;
+    int backwardsIndexOffset() {
+        return root.backwardsIndexOffset;
+    }
+
+    DFA copyWithNewRoot(List<Pair<CharRange, DFA>> rootTransitions) {
+        Set<DFA> reachable = new HashSet<>();
+        Deque<DFA> pending = new ArrayDeque<>();
+        for (var transition : rootTransitions) {
+            if (reachable.add(transition.getRight())) {
+                pending.add(transition.getRight());
+            }
+        }
+        while (!pending.isEmpty()) {
+            DFA state = pending.poll();
+            for (var transition : state.getTransitions()) {
+                DFA target = transition.getRight();
+                if (reachable.add(target)) {
+                    pending.add(target);
+                }
+            }
+        }
+        DFA newRoot = DFA.root(false);
+        Map<DFA, DFA> copies = new HashMap<>();
+        int nextStateNumber = 1;
+        for (DFA state : states) {
+            if (reachable.contains(state)) {
+                copies.put(state, new DFA(newRoot, state.isAccepting(), nextStateNumber++));
+            }
+        }
+        for (DFA state : states) {
+            if (!reachable.contains(state)) {
+                continue;
+            }
+            DFA copy = copies.get(state);
+            for (var transition : state.getTransitions()) {
+                copy.addTransition(transition.getLeft(), copies.get(transition.getRight()));
+            }
+        }
+        for (var transition : rootTransitions) {
+            newRoot.addTransition(transition.getLeft(), copies.get(transition.getRight()));
+        }
+        return newRoot;
     }
 
     /**
@@ -1038,7 +1078,7 @@ class DFA {
      * equivalent transitions, then retaining only states reachable before the scan terminates on a determined output
      * or dead transition.
      */
-    DFA buildBackwardsTransducer(DFA startState, boolean suffixSkipped) {
+    DFA buildBackwardsTransducer(DFA startState, int backwardsIndexOffset) {
         int[] distances = computeDistancesToAccepting();
         List<DFA> oldStates = new ArrayList<>(states);
         boolean[] reachableAfterAccepting = new boolean[oldStates.size()];
@@ -1253,7 +1293,7 @@ class DFA {
             }
         }
         newRoot.cachedBackwardsDistances = newDistances;
-        newRoot.backwardsSuffixSkipped = suffixSkipped;
+        newRoot.backwardsIndexOffset = backwardsIndexOffset;
         return newRoot;
     }
 

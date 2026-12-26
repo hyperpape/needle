@@ -1,6 +1,7 @@
 package com.justinblank.strings;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.tuple.Pair;
 import com.justinblank.classcompiler.ClassBuilder;
 import com.justinblank.classcompiler.ClassCompiler;
 import com.justinblank.classcompiler.Method;
@@ -129,20 +130,62 @@ public class DFACompiler {
             relaxedSuffixFindMethodSpec = new FindMethodSpec(dfaReversedSearch, FindMethodSpec.RELAXED_SUFFIX_SEARCH, false, factorization, CharacterDistribution.DEFAULT);
         }
         if (suffixSearchFindMethodSpec == null && relaxedSuffixFindMethodSpec == null) {
+            DFA transducerRoot = dfaReversed;
             DFA transducerStart = dfaReversed;
-            boolean suffixSkipped = false;
+            int backwardsIndexOffset = 0;
             if (sharedSuffix.isPresent()) {
                 Optional<DFA> afterSuffix = dfaReversed.after(StringUtils.reverse(sharedSuffix.get()));
                 if (afterSuffix.isPresent()) {
                     transducerStart = afterSuffix.get();
-                    suffixSkipped = true;
+                    backwardsIndexOffset = sharedSuffix.get().length();
                 }
             }
-            dfaReversed = dfaReversed.buildBackwardsTransducer(transducerStart, suffixSkipped);
+            List<Pair<CharRange, DFA>> suffixTransitions = suffixBranchTransitions(dfaReversed, factorization);
+            if (suffixTransitions != null) {
+                int suffixOffset = factorization.getSuffixes().iterator().next().length() - 1;
+                if (suffixOffset > backwardsIndexOffset) {
+                    transducerRoot = dfaReversed.copyWithNewRoot(suffixTransitions);
+                    transducerStart = transducerRoot;
+                    backwardsIndexOffset = suffixOffset;
+                }
+            }
+            dfaReversed = transducerRoot.buildBackwardsTransducer(transducerStart, backwardsIndexOffset);
         }
         var reversedFindMethodSpec = new FindMethodSpec(dfaReversed, FindMethodSpec.BACKWARDS, false, factorization, CharacterDistribution.DEFAULT);
         return new DFAs(forwardFindMethodSpec, reversedFindMethodSpec, containedInFindMethodSpec, dfaSearchFindMethodSpec, suffixSearchFindMethodSpec, relaxedSuffixFindMethodSpec, factorization, lengthFilter,
                 groupCount, directCapturePlan, directCapturePlanLiterals, suffixCapturePlan, captureProgram, leftmostLongest);
+    }
+
+    private static List<Pair<CharRange, DFA>> suffixBranchTransitions(DFA dfa, Factorization factorization) {
+        Set<String> suffixes = factorization.getSuffixes();
+        if (suffixes == null || suffixes.size() <= 1) {
+            return null;
+        }
+        int length = -1;
+        Set<Character> firstChars = new HashSet<>();
+        List<Pair<CharRange, DFA>> transitions = new ArrayList<>();
+        for (String suffix : suffixes) {
+            if (suffix.isEmpty()) {
+                return null;
+            }
+            if (length == -1) {
+                length = suffix.length();
+            } else if (suffix.length() != length) {
+                return null;
+            }
+            if (!firstChars.add(suffix.charAt(0))) {
+                return null;
+            }
+            Optional<DFA> afterSuffix = dfa.after(StringUtils.reverse(suffix));
+            if (afterSuffix.isEmpty()) {
+                return null;
+            }
+            transitions.add(Pair.of(CharRange.of(suffix.charAt(0), suffix.charAt(0)), afterSuffix.get()));
+        }
+        if (length <= 1) {
+            return null;
+        }
+        return transitions;
     }
 
     private static void checkForOverLongDFAs(List<DFA> dfas) {

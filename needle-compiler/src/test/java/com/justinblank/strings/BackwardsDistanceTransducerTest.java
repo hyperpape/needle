@@ -88,7 +88,7 @@ class BackwardsDistanceTransducerTest {
     void collapsesDiamondStatesInBackwardsTransducer() {
         DFA dfa = DFA.createDFA("dac|dbd|x");
         int before = dfa.statesCount();
-        DFA transducer = dfa.buildBackwardsTransducer(dfa, false);
+        DFA transducer = dfa.buildBackwardsTransducer(dfa, 0);
         assertTrue(transducer.statesCount() < before);
         int[] distances = transducer.distancesToAccepting();
         assertEquals(2, distances[transducer.after("d").orElseThrow().getStateNumber()]);
@@ -100,11 +100,15 @@ class BackwardsDistanceTransducerTest {
         var options = CompilerOptions.defaultOptions();
         DFA anywhere = DFACompiler.buildDFAs("anywhere|somewhere", options).reversedFindMethodSpec.dfa;
         assertEquals(3, anywhere.statesCount());
-        assertTrue(anywhere.isBackwardsSuffixSkipped());
+        assertEquals(5, anywhere.backwardsIndexOffset());
 
         DFA names = DFACompiler.buildDFAs("Sherlock|Holmes|Watson|Irene|Adler|John|Baker", options)
                 .reversedFindMethodSpec.dfa;
         assertEquals(5, names.statesCount());
+
+        DFA holmes = DFACompiler.buildDFAs("Holmes.{1,10}Watson|Watson.{1,10}Holmes", options)
+                .reversedFindMethodSpec.dfa;
+        assertEquals(5, holmes.backwardsIndexOffset());
 
         Class<?> matcherClass = compile("anywhere|somewhere", 0).matcher("").getClass();
         assertThrows(NoSuchMethodException.class,
