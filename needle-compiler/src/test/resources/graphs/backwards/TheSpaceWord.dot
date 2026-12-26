@@ -1,6 +1,6 @@
 digraph {
 rankdir=LR
-node [shape = doublecircle]; ;
+node [shape = doublecircle];
 node [shape = circle];
 2 [label="2 (d=2)"];
 0 -> 1[label="\t-\r"];

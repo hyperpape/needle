@@ -1,6 +1,6 @@
 digraph {
 rankdir=LR
-node [shape = doublecircle]; ;
+node [shape = doublecircle];
 node [shape = circle];
 1 [label="1 (d=7)"];
 2 [label="2 (d=5)"];

@@ -26,11 +26,15 @@ public class GraphViz {
         graphSb.append("rankdir=LR\n");
 
         List<Integer> acceptingStates = dfa.acceptingStates().stream().map(DFA::getStateNumber).sorted().collect(Collectors.toList());
-        graphSb.append("node [shape = doublecircle]; ");
-        for (var stateNumber : acceptingStates) {
-            graphSb.append(stateNumber).append(" ");
+        graphSb.append("node [shape = doublecircle];");
+        if (!acceptingStates.isEmpty()) {
+            graphSb.append(" ");
+            for (var stateNumber : acceptingStates) {
+                graphSb.append(stateNumber).append(" ");
+            }
+            graphSb.append(";");
         }
-        graphSb.append(";\n");
+        graphSb.append("\n");
         graphSb.append("node [shape = circle];").append("\n");
         if (distances != null) {
             for (int stateNumber = 0; stateNumber < distances.length; stateNumber++) {
