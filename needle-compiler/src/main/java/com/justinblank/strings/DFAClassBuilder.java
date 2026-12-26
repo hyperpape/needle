@@ -841,6 +841,47 @@ class DFAClassBuilder extends ClassBuilder {
         return set(DFAClassBuilder.BYTE_CLASS_FIELD, byteClassLookup);
     }
 
+    private static final int MAX_LAST_INDEX_SEEK_CHARS = 8;
+
+    private static final class BackwardsSeek {
+        final List<CharRange> selfLoopRanges = new ArrayList<>();
+        List<Character> exitChars;
+
+        boolean usesLastIndexOf() {
+            return exitChars != null && !exitChars.isEmpty();
+        }
+    }
+
+    private static BackwardsSeek backwardsSeek(FindMethodSpec spec) {
+        if (spec.dfa.isAccepting() || spec.dfa.distancesToAccepting()[0] >= 0) {
+            return null;
+        }
+        var seek = new BackwardsSeek();
+        var exitRanges = new ArrayList<CharRange>();
+        for (var transition : spec.dfa.getTransitions()) {
+            if (transition.getRight().getStateNumber() == 0) {
+                seek.selfLoopRanges.add(transition.getLeft());
+            } else {
+                exitRanges.add(transition.getLeft());
+            }
+        }
+        if (seek.selfLoopRanges.isEmpty() || exitRanges.isEmpty()) {
+            return null;
+        }
+        var exitChars = new ArrayList<Character>();
+        for (var range : exitRanges) {
+            if ((int) range.getEnd() - (int) range.getStart() + 1 > MAX_LAST_INDEX_SEEK_CHARS - exitChars.size()) {
+                exitChars = null;
+                break;
+            }
+            for (int c = range.getStart(); c <= range.getEnd(); c++) {
+                exitChars.add((char) c);
+            }
+        }
+        seek.exitChars = exitChars;
+        return seek;
+    }
+
     private Method createIndexMethodReversed(FindMethodSpec spec, DFA forwardDFA) {
         var simpleReverseMethod = generateSingleCharacterReverseScan(spec, forwardDFA);
         if (simpleReverseMethod.isPresent()) {
@@ -848,10 +889,14 @@ class DFAClassBuilder extends ClassBuilder {
         }
         // We're overriding the meaning of the length variable, here it refers to the starting point of the backwards
         // match
+        var backwardsSeek = backwardsSeek(spec);
         var vars = new MatchingVars(5, 1, 3, 2, 4);
         var varIndex = 6;
         vars.setLastMatchVar(varIndex++);
         vars.setByteClassVar(varIndex++);
+        if (backwardsSeek != null && backwardsSeek.usesLastIndexOf()) {
+            vars.setMaxStartVar(varIndex++);
+        }
         var method = mkMethod(spec.indexMethod(), List.of("I", "I"), "I", vars);
 
         method.set(MatchingVars.STRING, get(STRING_FIELD, ReferenceType.of(String.class), thisRef()));
@@ -889,6 +934,25 @@ class DFAClassBuilder extends ClassBuilder {
             method.cond(and(noBackwardsMatch(), and(gte(distance, literal(0)), gte(start, read(MatchingVars.LENGTH)))))
                     .withBody(returnValue(start));
         }
+        if (backwardsSeek != null) {
+            if (backwardsSeek.usesLastIndexOf()) {
+                method.set(MatchingVars.MAX_START, -1);
+                for (char c : backwardsSeek.exitChars) {
+                    Expression position = call("lastIndexOf", Builtin.I, read(MatchingVars.STRING),
+                            literal((int) c), read(MatchingVars.INDEX));
+                    method.set(MatchingVars.MAX_START,
+                            max(read(MatchingVars.MAX_START), position));
+                }
+                method.set(MatchingVars.INDEX, read(MatchingVars.MAX_START));
+            } else {
+                Expression selfLoop = selfLoopCondition(backwardsSeek.selfLoopRanges);
+                method.loop(gte(read(MatchingVars.INDEX), read(MatchingVars.LENGTH)), List.of(
+                        set(MatchingVars.CHAR, DFAMethodComponents.readChar()),
+                        cond(not(selfLoop)).withBody(escape()),
+                        set(MatchingVars.INDEX, sub(read(MatchingVars.INDEX), 1))
+                ));
+            }
+        }
         method.loop(loopBoundary,
                 List.of(
                         set(MatchingVars.CHAR, DFAMethodComponents.readChar()),
@@ -911,6 +975,18 @@ class DFAClassBuilder extends ClassBuilder {
         method.returnValue(read(MatchingVars.LAST_MATCH));
 
         return method;
+    }
+
+    private static Expression selfLoopCondition(List<CharRange> ranges) {
+        Expression condition = null;
+        for (CharRange range : ranges) {
+            Expression rangeCondition = range.isSingleCharRange()
+                    ? eq(read(MatchingVars.CHAR), (int) range.getStart())
+                    : and(gte(read(MatchingVars.CHAR), (int) range.getStart()),
+                            lte(read(MatchingVars.CHAR), (int) range.getEnd()));
+            condition = condition == null ? rangeCondition : or(condition, rangeCondition);
+        }
+        return condition;
     }
 
     private Expression backwardsDistance() {

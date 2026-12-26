@@ -57,7 +57,11 @@ class BackwardsDistanceTransducerTest {
             "'((AB)|(BA)){1,2}', AAABA",
             "'((AB)|(CD)){1,2}AB', AAAADABAB",
             "'[A-Za-z]{2,4}ing', testingxing",
-            "abc.*xyz, abcxxxyzabcxyz"
+            "abc.*xyz, abcxxxyzabcxyz",
+            "[a-z]*bear(a+|(ab)+), xxbeara",
+            "[a-z]*bear(a+|(ab)+), xbearab",
+            "[a-z]*bear(a+|(ab)+), zzzbearabababab",
+            "[a-z]*bear(a+|(ab)+), aaaaabearaaaaaa"
     })
     void matchesJdk(String regex, String input) {
         assertSameSpansAsJdk(regex, input, 0);
