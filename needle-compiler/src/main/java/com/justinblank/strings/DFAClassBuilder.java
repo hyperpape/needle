@@ -841,18 +841,11 @@ class DFAClassBuilder extends ClassBuilder {
         return set(DFAClassBuilder.BYTE_CLASS_FIELD, byteClassLookup);
     }
 
-    private static final int MAX_LAST_INDEX_SEEK_CHARS = 8;
-
     private static final class BackwardsSeek {
         boolean edgeSeek;
         int sourceState;
         char seekChar;
         final List<CharRange> selfLoopRanges = new ArrayList<>();
-        List<Character> exitChars;
-
-        boolean usesLastIndexOf() {
-            return edgeSeek || (exitChars != null && !exitChars.isEmpty());
-        }
     }
 
     private static BackwardsSeek backwardsSeek(FindMethodSpec spec) {
@@ -866,28 +859,17 @@ class DFAClassBuilder extends ClassBuilder {
             return edgeSeek;
         }
         var seek = new BackwardsSeek();
-        var exitRanges = new ArrayList<CharRange>();
+        boolean hasExit = false;
         for (var transition : dfa.getTransitions()) {
             if (transition.getRight().getStateNumber() == 0) {
                 seek.selfLoopRanges.add(transition.getLeft());
             } else {
-                exitRanges.add(transition.getLeft());
+                hasExit = true;
             }
         }
-        if (seek.selfLoopRanges.isEmpty() || exitRanges.isEmpty()) {
+        if (seek.selfLoopRanges.isEmpty() || !hasExit) {
             return null;
         }
-        var exitChars = new ArrayList<Character>();
-        for (var range : exitRanges) {
-            if ((int) range.getEnd() - (int) range.getStart() + 1 > MAX_LAST_INDEX_SEEK_CHARS - exitChars.size()) {
-                exitChars = null;
-                break;
-            }
-            for (int c = range.getStart(); c <= range.getEnd(); c++) {
-                exitChars.add((char) c);
-            }
-        }
-        seek.exitChars = exitChars;
         return seek;
     }
 
@@ -1015,9 +997,6 @@ class DFAClassBuilder extends ClassBuilder {
         var varIndex = 6;
         vars.setLastMatchVar(varIndex++);
         vars.setByteClassVar(varIndex++);
-        if (backwardsSeek != null && !backwardsSeek.edgeSeek && backwardsSeek.usesLastIndexOf()) {
-            vars.setMaxStartVar(varIndex++);
-        }
         var method = mkMethod(spec.indexMethod(), List.of("I", "I"), "I", vars);
 
         method.set(MatchingVars.STRING, get(STRING_FIELD, ReferenceType.of(String.class), thisRef()));
@@ -1057,20 +1036,14 @@ class DFAClassBuilder extends ClassBuilder {
         }
         if (backwardsSeek != null) {
             if (backwardsSeek.edgeSeek) {
-                method.set(MatchingVars.INDEX, call("lastIndexOf", Builtin.I, read(MatchingVars.STRING),
-                        literal((int) backwardsSeek.seekChar), read(MatchingVars.INDEX)));
+                method.loop(gte(read(MatchingVars.INDEX), read(MatchingVars.LENGTH)), List.of(
+                        set(MatchingVars.CHAR, DFAMethodComponents.readChar()),
+                        cond(eq(read(MatchingVars.CHAR), literal((int) backwardsSeek.seekChar))).withBody(escape()),
+                        set(MatchingVars.INDEX, sub(read(MatchingVars.INDEX), 1))
+                ));
                 if (backwardsSeek.sourceState != 0) {
                     method.set(MatchingVars.STATE, backwardsSeek.sourceState);
                 }
-            } else if (backwardsSeek.usesLastIndexOf()) {
-                method.set(MatchingVars.MAX_START, -1);
-                for (char c : backwardsSeek.exitChars) {
-                    Expression position = call("lastIndexOf", Builtin.I, read(MatchingVars.STRING),
-                            literal((int) c), read(MatchingVars.INDEX));
-                    method.set(MatchingVars.MAX_START,
-                            max(read(MatchingVars.MAX_START), position));
-                }
-                method.set(MatchingVars.INDEX, read(MatchingVars.MAX_START));
             } else {
                 Expression selfLoop = selfLoopCondition(backwardsSeek.selfLoopRanges);
                 method.loop(gte(read(MatchingVars.INDEX), read(MatchingVars.LENGTH)), List.of(
