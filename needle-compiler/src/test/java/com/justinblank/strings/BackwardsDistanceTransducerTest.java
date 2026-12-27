@@ -117,6 +117,9 @@ class BackwardsDistanceTransducerTest {
         DFA adversarial = DFACompiler.buildDFAs("qar|qqxr|qqas|qbs|qqct|qyt|qqbu|qcu", options)
                 .reversedFindMethodSpec.dfa;
         assertEquals(4, adversarial.statesCount());
+        DFA overlappingSuffix = DFACompiler.buildDFAs("[a-z]*bear((ac)+|(ab)+)", options)
+                .reversedFindMethodSpec.dfa;
+        assertEquals(3, overlappingSuffix.statesCount());
 
         DFA holmes = DFACompiler.buildDFAs("Holmes.{1,10}Watson|Watson.{1,10}Holmes", options)
                 .reversedFindMethodSpec.dfa;

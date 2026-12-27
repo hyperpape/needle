@@ -1331,16 +1331,38 @@ class DFA {
     private static final int MAX_COLORING_SEARCH_NODES = 200000;
 
     private static int[] colorConflictGraph(BitSet[] conflicts) {
+        int[] natural = naturalGreedyColoring(conflicts);
         int[] best = dsaturColoring(conflicts);
-        if (conflicts.length > MAX_EXACT_COLORING_STATES) {
-            return best;
+        if (conflicts.length <= MAX_EXACT_COLORING_STATES) {
+            int upperBound = maxColor(best) + 1;
+            int[] coloring = new int[conflicts.length];
+            Arrays.fill(coloring, -1);
+            int[] state = new int[] {upperBound, 0};
+            searchColoring(conflicts, coloring, 0, 0, state, best);
         }
-        int upperBound = maxColor(best) + 1;
-        int[] coloring = new int[conflicts.length];
-        Arrays.fill(coloring, -1);
-        int[] state = new int[] {upperBound, 0};
-        searchColoring(conflicts, coloring, 0, 0, state, best);
+        if (maxColor(natural) <= maxColor(best)) {
+            return natural;
+        }
         return best;
+    }
+
+    private static int[] naturalGreedyColoring(BitSet[] conflicts) {
+        int n = conflicts.length;
+        int[] colors = new int[n];
+        for (int i = 0; i < n; i++) {
+            boolean[] forbidden = new boolean[n];
+            for (int j = 0; j < i; j++) {
+                if (conflicts[i].get(j)) {
+                    forbidden[colors[j]] = true;
+                }
+            }
+            int color = 0;
+            while (forbidden[color]) {
+                color++;
+            }
+            colors[i] = color;
+        }
+        return colors;
     }
 
     private static int[] dsaturColoring(BitSet[] conflicts) {
