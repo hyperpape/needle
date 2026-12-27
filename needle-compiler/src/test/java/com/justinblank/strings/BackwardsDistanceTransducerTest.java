@@ -64,7 +64,9 @@ class BackwardsDistanceTransducerTest {
             "[a-z]*bear(a+|(ab)+), aaaaabearaaaaaa",
             "[a-z]*bear((ac)+|(ab)+), xxbearacac",
             "[a-z]*bear((ac)+|(ab)+), xbearabacab",
-            "[a-z]*bear((ac)+|(ab)+), zzzbearabababacacac"
+            "[a-z]*bear((ac)+|(ab)+), zzzbearabababacacac",
+            "qar|qqxr|qqas|qbs|qqct|qyt|qqbu|qcu, xxqqxrqqasyy",
+            "qar|qqxr|qqas|qbs|qqct|qyt|qqbu|qcu, qcuqqbert"
     })
     void matchesJdk(String regex, String input) {
         assertSameSpansAsJdk(regex, input, 0);
@@ -112,6 +114,9 @@ class BackwardsDistanceTransducerTest {
         DFA names = DFACompiler.buildDFAs("Sherlock|Holmes|Watson|Irene|Adler|John|Baker", options)
                 .reversedFindMethodSpec.dfa;
         assertEquals(5, names.statesCount());
+        DFA adversarial = DFACompiler.buildDFAs("qar|qqxr|qqas|qbs|qqct|qyt|qqbu|qcu", options)
+                .reversedFindMethodSpec.dfa;
+        assertEquals(4, adversarial.statesCount());
 
         DFA holmes = DFACompiler.buildDFAs("Holmes.{1,10}Watson|Watson.{1,10}Holmes", options)
                 .reversedFindMethodSpec.dfa;

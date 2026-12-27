@@ -136,7 +136,8 @@ public class DFACompiler {
             if (sharedSuffix.isPresent()) {
                 Optional<DFA> afterSuffix = dfaReversed.after(StringUtils.reverse(sharedSuffix.get()));
                 if (afterSuffix.isPresent()) {
-                    transducerStart = afterSuffix.get();
+                    transducerRoot = dfaReversed.copyWithRoot(afterSuffix.get());
+                    transducerStart = transducerRoot;
                     backwardsIndexOffset = sharedSuffix.get().length();
                 }
             }

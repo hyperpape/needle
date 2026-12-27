@@ -1033,6 +1033,41 @@ class DFA {
         return root.backwardsIndexOffset;
     }
 
+    DFA copyWithRoot(DFA startState) {
+        Set<DFA> reachable = new HashSet<>();
+        Deque<DFA> pending = new ArrayDeque<>();
+        reachable.add(startState);
+        pending.add(startState);
+        while (!pending.isEmpty()) {
+            DFA state = pending.poll();
+            for (var transition : state.getTransitions()) {
+                DFA target = transition.getRight();
+                if (reachable.add(target)) {
+                    pending.add(target);
+                }
+            }
+        }
+        DFA newRoot = DFA.root(startState.isAccepting());
+        Map<DFA, DFA> copies = new HashMap<>();
+        copies.put(startState, newRoot);
+        int nextStateNumber = 1;
+        for (DFA state : states) {
+            if (state != startState && reachable.contains(state)) {
+                copies.put(state, new DFA(newRoot, state.isAccepting(), nextStateNumber++));
+            }
+        }
+        for (DFA state : states) {
+            if (!reachable.contains(state)) {
+                continue;
+            }
+            DFA copy = copies.get(state);
+            for (var transition : state.getTransitions()) {
+                copy.addTransition(transition.getLeft(), copies.get(transition.getRight()));
+            }
+        }
+        return newRoot;
+    }
+
     DFA copyWithNewRoot(List<Pair<CharRange, DFA>> rootTransitions) {
         Set<DFA> reachable = new HashSet<>();
         Deque<DFA> pending = new ArrayDeque<>();
@@ -1133,28 +1168,23 @@ class DFA {
                     // Before the first acceptance, undefined transitions are don't-cares: the input is guaranteed to
                     // continue along an accepting path. Merge states unless they define conflicting transitions on
                     // the same character.
-                    List<List<Integer>> colors = new ArrayList<>();
-                    for (int idx : members) {
-                        int assigned = -1;
-                        for (int color = 0; color < colors.size(); color++) {
-                            boolean compatible = true;
-                            for (int other : colors.get(color)) {
-                                if (partialStatesConflict(oldStates.get(idx), oldStates.get(other), classes)) {
-                                    compatible = false;
-                                    break;
-                                }
-                            }
-                            if (compatible) {
-                                assigned = color;
-                                break;
+                    int memberCount = members.size();
+                    BitSet[] conflicts = new BitSet[memberCount];
+                    for (int i = 0; i < memberCount; i++) {
+                        conflicts[i] = new BitSet(memberCount);
+                    }
+                    for (int i = 0; i < memberCount; i++) {
+                        for (int j = i + 1; j < memberCount; j++) {
+                            if (partialStatesConflict(oldStates.get(members.get(i)), oldStates.get(members.get(j)), classes)) {
+                                conflicts[i].set(j);
+                                conflicts[j].set(i);
                             }
                         }
-                        if (assigned == -1) {
-                            assigned = colors.size();
-                            colors.add(new ArrayList<>());
-                        }
-                        colors.get(assigned).add(idx);
-                        String key = c + ":" + assigned;
+                    }
+                    int[] memberColors = colorConflictGraph(conflicts);
+                    for (int i = 0; i < memberCount; i++) {
+                        int idx = members.get(i);
+                        String key = c + ":" + memberColors[i];
                         nextClasses[idx] = refinedClasses.computeIfAbsent(key, k -> refinedClasses.size());
                     }
                 } else {
@@ -1295,6 +1325,137 @@ class DFA {
         newRoot.cachedBackwardsDistances = newDistances;
         newRoot.backwardsIndexOffset = backwardsIndexOffset;
         return newRoot;
+    }
+
+    private static final int MAX_EXACT_COLORING_STATES = 16;
+    private static final int MAX_COLORING_SEARCH_NODES = 200000;
+
+    private static int[] colorConflictGraph(BitSet[] conflicts) {
+        int[] best = dsaturColoring(conflicts);
+        if (conflicts.length > MAX_EXACT_COLORING_STATES) {
+            return best;
+        }
+        int upperBound = maxColor(best) + 1;
+        int[] coloring = new int[conflicts.length];
+        Arrays.fill(coloring, -1);
+        int[] state = new int[] {upperBound, 0};
+        searchColoring(conflicts, coloring, 0, 0, state, best);
+        return best;
+    }
+
+    private static int[] dsaturColoring(BitSet[] conflicts) {
+        int n = conflicts.length;
+        int[] colors = new int[n];
+        Arrays.fill(colors, -1);
+        int usedColors = 0;
+        for (int step = 0; step < n; step++) {
+            int chosen = -1;
+            int chosenSaturation = -1;
+            int chosenDegree = -1;
+            for (int v = 0; v < n; v++) {
+                if (colors[v] != -1) {
+                    continue;
+                }
+                boolean[] neighborColors = new boolean[n];
+                int saturation = 0;
+                for (int u = conflicts[v].nextSetBit(0); u >= 0; u = conflicts[v].nextSetBit(u + 1)) {
+                    if (colors[u] != -1 && !neighborColors[colors[u]]) {
+                        neighborColors[colors[u]] = true;
+                        saturation++;
+                    }
+                }
+                int degree = conflicts[v].cardinality();
+                if (saturation > chosenSaturation
+                        || (saturation == chosenSaturation && degree > chosenDegree)) {
+                    chosen = v;
+                    chosenSaturation = saturation;
+                    chosenDegree = degree;
+                }
+            }
+            boolean[] neighborColors = new boolean[n];
+            for (int u = conflicts[chosen].nextSetBit(0); u >= 0; u = conflicts[chosen].nextSetBit(u + 1)) {
+                if (colors[u] != -1) {
+                    neighborColors[colors[u]] = true;
+                }
+            }
+            int color = 0;
+            while (neighborColors[color]) {
+                color++;
+            }
+            colors[chosen] = color;
+            usedColors = Math.max(usedColors, color + 1);
+        }
+        return colors;
+    }
+
+    private static void searchColoring(BitSet[] conflicts, int[] colors, int colored, int usedColors,
+                                       int[] state, int[] best) {
+        if (state[1] > MAX_COLORING_SEARCH_NODES) {
+            return;
+        }
+        state[1]++;
+        if (colored == conflicts.length) {
+            if (usedColors < state[0]) {
+                state[0] = usedColors;
+                System.arraycopy(colors, 0, best, 0, colors.length);
+            }
+            return;
+        }
+        int chosen = -1;
+        int chosenSaturation = -1;
+        int chosenDegree = -1;
+        for (int v = 0; v < conflicts.length; v++) {
+            if (colors[v] != -1) {
+                continue;
+            }
+            boolean[] neighborColors = new boolean[Math.max(1, usedColors + 1)];
+            int saturation = 0;
+            for (int u = conflicts[v].nextSetBit(0); u >= 0; u = conflicts[v].nextSetBit(u + 1)) {
+                int color = colors[u];
+                if (color >= 0) {
+                    if (color >= neighborColors.length) {
+                        neighborColors = Arrays.copyOf(neighborColors, color + 1);
+                    }
+                    if (!neighborColors[color]) {
+                        neighborColors[color] = true;
+                        saturation++;
+                    }
+                }
+            }
+            int degree = conflicts[v].cardinality();
+            if (saturation > chosenSaturation
+                    || (saturation == chosenSaturation && degree > chosenDegree)) {
+                chosen = v;
+                chosenSaturation = saturation;
+                chosenDegree = degree;
+            }
+        }
+        boolean[] forbidden = new boolean[usedColors + 1];
+        for (int u = conflicts[chosen].nextSetBit(0); u >= 0; u = conflicts[chosen].nextSetBit(u + 1)) {
+            if (colors[u] >= 0) {
+                forbidden[colors[u]] = true;
+            }
+        }
+        int maxTrial = Math.min(usedColors, state[0] - 1);
+        for (int color = 0; color <= maxTrial; color++) {
+            if (color < forbidden.length && forbidden[color]) {
+                continue;
+            }
+            colors[chosen] = color;
+            searchColoring(conflicts, colors, colored + 1, Math.max(usedColors, color + 1), state, best);
+            colors[chosen] = -1;
+            if (state[1] > MAX_COLORING_SEARCH_NODES) {
+                return;
+            }
+        }
+    }
+
+    private static int maxColor(int[] colors) {
+        int max = -1;
+        for (int color : colors) {
+            max = Math.max(max, color);
+        }
+        return max;
     }
 
     private static boolean partialStatesConflict(DFA left, DFA right, int[] classes) {
