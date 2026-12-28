@@ -1,0 +1,90 @@
+# Backwards transducer analysis plan
+
+## Options considered
+
+1. **Runtime-mode pruning before minimization**
+   - Remove states that cannot be visited by the actual backward scan before building partial-state conflict graphs.
+   - Gain: avoids artificial conflicts from unreachable states, reducing state count and coloring work.
+   - Tradeoff: one additional reachability traversal.
+
+2. **Post-minimization coarsening**
+   - Re-run minimization over the already-pruned transducer to merge partial states that were split before
+     unreachable/irrelevant states were removed.
+   - Gain: recovers from local coloring decisions that over-split a later-reducible state set.
+   - Tradeoff: additional minimization passes during compilation.
+
+3. **Better partial-state minimization**
+   - Use conflict-graph coloring with DSATUR and exact branch-and-bound for small groups.
+   - Use an anytime search with a shared node budget, skipping exact search when a 2-coloring already proves
+     optimality.
+   - Gain: smaller transducers on adversarial conflict graphs without unbounded compile time.
+   - Tradeoff: graph coloring is NP-hard; hard large groups still fall back to heuristic coloring.
+
+4. **Phase-split transducer (deferred)**
+   - Separate pre- and post-acceptance state layers so each phase can minimize independently.
+   - Tradeoff: possible state duplication and runtime phase/mode handling; uncertain net win.
+
+5. **Re-root and prune after seek selection (future)**
+   - Drop states before the chosen seek edge once the runtime entry is known.
+   - Tradeoff: state remapping/byte-class interaction.
+
+6. **Generalized seek/dominator analysis (future)**
+   - Support range-labeled mandatory edges, multi-edge cuts/separators, and multiple anchors.
+   - Tradeoff: more complex graph analysis and compile-time cost for runtime speed.
+
+7. **Apply reduction to suffix-driven search DFAs (future)**
+   - Reduce `dfaReversedSearch` used by suffix and relaxed-suffix searches.
+   - Tradeoff: those methods have different scan semantics and need careful correctness work.
+
+8. **Structural regex hints (future)**
+   - Use AST information such as trailing literals and required factors when factorization is incomplete.
+   - Tradeoff: coupling analysis to AST structure and flags.
+
+## Implemented plan (options 1-3)
+
+Options 1-3 are implemented in `DFA.buildBackwardsTransducer`:
+
+- Pre-acceptance partial states are minimized with partial-transition compatibility, retaining exact behavior for
+  post-acceptance states and grouping terminal outputs by distance.
+- Runtime-reachable states are identified before partition refinement so unreachable states do not affect conflict
+  graphs.
+- Conflict graphs are colored with natural greedy, DSATUR, and bounded exact branch-and-bound. Negative/simple cases
+  skip exact search, and the node budget is shared across calls and coarsening passes.
+- A bounded post-pass reruns minimization on the reduced transducer when it can reduce the state count.
+
+## Examples from earlier commits
+
+- `[Ss]herlock`: fixed-length suffix handling reduces the reversed transducer from 8 states to 1 (fixed-length
+  simplification).
+- `anywhere|somewhere`: shared suffix `where` is skipped; the transducer has 3 states and starts 5 characters back.
+- `Holmes.{1,10}Watson|Watson.{1,10}Holmes`: same-length suffix alternatives let the scan start 5 characters back and
+  branch on `H`/`W`; the reversed DFA is reduced from 122 states to 109.
+- `[a-z]*bear((ac)+|(ab)+)`: conflict between variable suffix characters and the trailing bear literal is handled by
+  a backward scan for the mandatory `e` edge; the minimized transducer has 3 states.
+- `[a-z]*bear(a+|(ab)+)`: partial pre-acceptance merging and dominating-edge seek give a 3-state transducer.
+- `Sherlock|Holmes|Watson|Irene|Adler|John|Baker`: reversed DFA 31 states to 5-state transducer; the unresolved
+  state after `n` merges with the root under don't-care semantics.
+- `qar|qqxr|qqas|qbs|qqct|qyt|qqbu|qcu`: adversarial P4 conflict graph; old greedy coloring gave 5 states, exact
+  coloring gives 4. This came from the conflict-graph coloring work (`cffef403`), not `1d09a93f`.
+- `anywhere|somewhere` before start-state pre-pruning produced 4 states; pre-pruning removes unreachable suffix-chain
+  states and gives 3. This came from `cffef403`, not `1d09a93f`.
+- `[a-z]*bear((ac)+|(ab)+)` is a regression guard for over-splitting: natural-greedy tie-breaking (`245a95a7`)
+  keeps it at 3 states instead of 4.
+- `\s+[Ss]herlock`: currently uses the suffix-driven search path with a 10-state reversed search DFA although only 3
+  states are reachable from the suffix entry; this motivates option 7.
+- Stress benchmarks live in `benchmarks/src/main/java/com/justinblank/strings/BackwardsTransducerBenchmark.java`:
+  `adversarialColoring`, `overlappingSuffix`, `longMandatoryLiteral`, `longSuffixBranches`, `literalUnion`,
+  `denseVariableLength`, and `suffixSearch`.
+
+## Status of `1d09a93f` (options 1-3)
+
+No state-count improvement from `1d09a93f` has been demonstrated yet:
+
+- all existing snapshot transducers and all seven benchmark cases have identical state counts before and after it;
+- 3000 randomly generated regexes produced identical transducers in both versions;
+- benchmark timings are within noise of the previous version, with the extra coarsening pass offset by skipping exact
+  search when two colors already prove optimality.
+
+`1d09a93f` currently provides structural safeguards: it avoids putting runtime-unreachable states into conflict
+graphs, bounds exact-search work with a shared budget, and allows a bounded second pass to recover from over-splitting.
+A concrete pattern where the post-coarsening pass reduces the final state count still needs to be constructed.

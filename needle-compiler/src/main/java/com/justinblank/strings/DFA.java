@@ -1114,7 +1114,23 @@ class DFA {
      * or dead transition.
      */
     DFA buildBackwardsTransducer(DFA startState, int backwardsIndexOffset) {
-        int[] distances = computeDistancesToAccepting();
+        int[] coloringBudget = new int[] {MAX_COLORING_SEARCH_NODES};
+        DFA result = buildBackwardsTransducerPass(startState, backwardsIndexOffset, coloringBudget);
+        // A second pass over the already-pruned transducer can merge partial states that were only separated by
+        // states or conflicts that the first pass removed.
+        for (int pass = 0; pass < 2 && result.statesCount() > 2; pass++) {
+            DFA candidate = result.buildBackwardsTransducerPass(result, backwardsIndexOffset, coloringBudget);
+            if (candidate.statesCount() < result.statesCount()) {
+                result = candidate;
+            } else {
+                break;
+            }
+        }
+        return result;
+    }
+
+    private DFA buildBackwardsTransducerPass(DFA startState, int backwardsIndexOffset, int[] coloringBudget) {
+        int[] distances = distancesToAccepting();
         List<DFA> oldStates = new ArrayList<>(states);
         boolean[] reachableAfterAccepting = new boolean[oldStates.size()];
         boolean canAdvance = canAdvanceFromAcceptingState();
@@ -1144,9 +1160,58 @@ class DFA {
             partialStates[i] = !reachableAfterAccepting[i] && distances[i] < 0 && !oldStates.get(i).isAccepting();
         }
 
+        boolean[] reachableMode0 = new boolean[oldStates.size()];
+        boolean[] reachableMode1 = new boolean[oldStates.size()];
+        Deque<int[]> reachableQueue = new ArrayDeque<>();
+        int startMode = startState.isAccepting() ? 1 : 0;
+        markState(startState.stateNumber, startMode, reachableMode0, reachableMode1, reachableQueue);
+        while (!reachableQueue.isEmpty()) {
+            int[] entry = reachableQueue.poll();
+            int stateNumber = entry[0];
+            int mode = entry[1];
+            if (ignoredTransitions[stateNumber]) {
+                continue;
+            }
+            int effectiveMode = mode;
+            if (mode == 0) {
+                if (distances[stateNumber] >= 0) {
+                    continue;
+                }
+                if (oldStates.get(stateNumber).isAccepting()) {
+                    if (!canAdvance) {
+                        continue;
+                    }
+                    effectiveMode = 1;
+                }
+            } else if (oldStates.get(stateNumber).isAccepting() && !canAdvance) {
+                continue;
+            }
+            for (var transition : oldStates.get(stateNumber).getTransitions()) {
+                int targetNumber = transition.getRight().stateNumber;
+                int nextMode;
+                if (effectiveMode == 1) {
+                    nextMode = 1;
+                } else if (distances[targetNumber] >= 0) {
+                    nextMode = 0;
+                } else if (transition.getRight().isAccepting()) {
+                    nextMode = canAdvance ? 1 : 0;
+                } else {
+                    nextMode = 0;
+                }
+                markState(targetNumber, nextMode, reachableMode0, reachableMode1, reachableQueue);
+            }
+        }
+        List<Integer> activeStates = new ArrayList<>();
+        for (int i = 0; i < oldStates.size(); i++) {
+            if (reachableMode0[i] || reachableMode1[i]) {
+                activeStates.add(i);
+            }
+        }
+
         Map<String, Integer> initialClasses = new LinkedHashMap<>();
         int[] classes = new int[oldStates.size()];
-        for (int i = 0; i < oldStates.size(); i++) {
+        Arrays.fill(classes, -1);
+        for (int i : activeStates) {
             String key = distances[i] + "|" + oldStates.get(i).isAccepting() + "|"
                     + ignoredTransitions[i] + "|" + partialStates[i];
             classes[i] = initialClasses.computeIfAbsent(key, k -> initialClasses.size());
@@ -1157,7 +1222,7 @@ class DFA {
             for (int c = 0; c < classCount; c++) {
                 membersByCurrentClass.add(new ArrayList<>());
             }
-            for (int i = 0; i < oldStates.size(); i++) {
+            for (int i : activeStates) {
                 membersByCurrentClass.get(classes[i]).add(i);
             }
             Map<String, Integer> refinedClasses = new LinkedHashMap<>();
@@ -1181,7 +1246,7 @@ class DFA {
                             }
                         }
                     }
-                    int[] memberColors = colorConflictGraph(conflicts);
+                    int[] memberColors = colorConflictGraph(conflicts, coloringBudget);
                     for (int i = 0; i < memberCount; i++) {
                         int idx = members.get(i);
                         String key = c + ":" + memberColors[i];
@@ -1209,12 +1274,12 @@ class DFA {
         for (int c = 0; c < classCount; c++) {
             membersByClass.add(new ArrayList<>());
         }
-        for (int i = 0; i < oldStates.size(); i++) {
+        for (int i : activeStates) {
             membersByClass.get(classes[i]).add(i);
         }
         int[] representativeByClass = new int[classCount];
         Arrays.fill(representativeByClass, -1);
-        for (int i = 0; i < oldStates.size(); i++) {
+        for (int i : activeStates) {
             if (representativeByClass[classes[i]] == -1) {
                 representativeByClass[classes[i]] = i;
             }
@@ -1244,12 +1309,12 @@ class DFA {
         }
 
         int startClass = classes[startState.stateNumber];
-        boolean[] reachableMode0 = new boolean[classCount];
-        boolean[] reachableMode1 = new boolean[classCount];
+        boolean[] classReachableMode0 = new boolean[classCount];
+        boolean[] classReachableMode1 = new boolean[classCount];
         boolean[] expanded = new boolean[classCount];
         Deque<int[]> queue = new ArrayDeque<>();
-        int startMode = oldStates.get(startState.stateNumber).isAccepting() ? 1 : 0;
-        markTransducerState(startClass, startMode, reachableMode0, reachableMode1, queue);
+        int classStartMode = oldStates.get(startState.stateNumber).isAccepting() ? 1 : 0;
+        markTransducerState(startClass, classStartMode, classReachableMode0, classReachableMode1, queue);
         while (!queue.isEmpty()) {
             int[] entry = queue.poll();
             int stateClass = entry[0];
@@ -1284,13 +1349,13 @@ class DFA {
                 } else {
                     nextMode = 0;
                 }
-                markTransducerState(targetClass, nextMode, reachableMode0, reachableMode1, queue);
+                markTransducerState(targetClass, nextMode, classReachableMode0, classReachableMode1, queue);
             }
         }
 
         List<Integer> otherKeptClasses = new ArrayList<>();
         for (int c = 0; c < classCount; c++) {
-            if ((reachableMode0[c] || reachableMode1[c]) && c != startClass) {
+            if ((classReachableMode0[c] || classReachableMode1[c]) && c != startClass) {
                 otherKeptClasses.add(c);
             }
         }
@@ -1330,15 +1395,15 @@ class DFA {
     private static final int MAX_EXACT_COLORING_STATES = 16;
     private static final int MAX_COLORING_SEARCH_NODES = 200000;
 
-    private static int[] colorConflictGraph(BitSet[] conflicts) {
+    private static int[] colorConflictGraph(BitSet[] conflicts, int[] coloringBudget) {
         int[] natural = naturalGreedyColoring(conflicts);
         int[] best = dsaturColoring(conflicts);
-        if (conflicts.length <= MAX_EXACT_COLORING_STATES) {
-            int upperBound = maxColor(best) + 1;
+        int bestBound = maxColor(best) + 1;
+        if (conflicts.length <= MAX_EXACT_COLORING_STATES && bestBound > 2 && coloringBudget[0] > 0) {
             int[] coloring = new int[conflicts.length];
             Arrays.fill(coloring, -1);
-            int[] state = new int[] {upperBound, 0};
-            searchColoring(conflicts, coloring, 0, 0, state, best);
+            int[] bound = new int[] {bestBound};
+            searchColoring(conflicts, coloring, 0, 0, coloringBudget, bound, best);
         }
         if (maxColor(natural) <= maxColor(best)) {
             return natural;
@@ -1411,14 +1476,17 @@ class DFA {
     }
 
     private static void searchColoring(BitSet[] conflicts, int[] colors, int colored, int usedColors,
-                                       int[] state, int[] best) {
-        if (state[1] > MAX_COLORING_SEARCH_NODES) {
+                                       int[] coloringBudget, int[] bestBound, int[] best) {
+        if (coloringBudget[0] <= 0) {
             return;
         }
-        state[1]++;
+        coloringBudget[0]--;
+        if (usedColors >= bestBound[0]) {
+            return;
+        }
         if (colored == conflicts.length) {
-            if (usedColors < state[0]) {
-                state[0] = usedColors;
+            if (usedColors < bestBound[0]) {
+                bestBound[0] = usedColors;
                 System.arraycopy(colors, 0, best, 0, colors.length);
             }
             return;
@@ -1458,15 +1526,16 @@ class DFA {
                 forbidden[colors[u]] = true;
             }
         }
-        int maxTrial = Math.min(usedColors, state[0] - 1);
+        int maxTrial = Math.min(usedColors, bestBound[0] - 1);
         for (int color = 0; color <= maxTrial; color++) {
             if (color < forbidden.length && forbidden[color]) {
                 continue;
             }
             colors[chosen] = color;
-            searchColoring(conflicts, colors, colored + 1, Math.max(usedColors, color + 1), state, best);
+            searchColoring(conflicts, colors, colored + 1, Math.max(usedColors, color + 1),
+                    coloringBudget, bestBound, best);
             colors[chosen] = -1;
-            if (state[1] > MAX_COLORING_SEARCH_NODES) {
+            if (coloringBudget[0] <= 0) {
                 return;
             }
         }
@@ -1542,6 +1611,15 @@ class DFA {
             }
         }
         return normalized;
+    }
+
+    private static void markState(int stateNumber, int mode, boolean[] reachableMode0, boolean[] reachableMode1,
+                                  Deque<int[]> queue) {
+        boolean[] visited = mode == 0 ? reachableMode0 : reachableMode1;
+        if (!visited[stateNumber]) {
+            visited[stateNumber] = true;
+            queue.add(new int[] {stateNumber, mode});
+        }
     }
 
     private static void markTransducerState(int stateClass, int mode, boolean[] reachableMode0,
