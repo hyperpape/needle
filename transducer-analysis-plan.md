@@ -36,7 +36,9 @@
    - Re-root `dfaReversedSearch` at the post-suffix state and prune states unreachable from it for suffix and
      relaxed-suffix searches.
    - Gain: smaller emitted state tables and classfiles; no change to the number of scanned characters.
-   - Example: `\s+[Ss]herlock` suffix search DFA drops from 10 states to 3.
+   - Example: `\s+[Ss]herlock` suffix search DFA drops from 10 states to 3; its snapshot class shrinks from
+     4124 to 4079 bytes. Specs can also reuse a finer byte-class partition from another DFA to avoid emitting an
+     extra 64KB `BYTE_CLASSES` array and initializer.
    - Tradeoff: those methods retain language-preserving behavior only; pre-acceptance don't-care merging is not
      applied because arbitrary suffix occurrences may not be matches.
 

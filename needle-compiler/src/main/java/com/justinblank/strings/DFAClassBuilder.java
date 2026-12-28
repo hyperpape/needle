@@ -95,13 +95,32 @@ class DFAClassBuilder extends ClassBuilder {
         this.captureProgram = dfas.captureProgram;
         this.leftmostLongest = dfas.leftmostLongest;
         // Each DFA gets the byte classes its own transitions need. Specs whose DFAs admit identical partitions share a
-        // single set (and a single BYTE_CLASSES array); otherwise they get their own.
+        // single set (and a single BYTE_CLASSES array). A DFA can also reuse a finer partition from another spec,
+        // which avoids emitting another large BYTE_CLASSES array and static initializer.
+        Map<FindMethodSpec, ByteClasses> requiredByteClasses = new LinkedHashMap<>();
+        List<ByteClasses> availableByteClasses = new ArrayList<>();
         for (var spec : allSpecs()) {
             ByteClasses byteClasses = spec.dfa.byteClasses().orElse(null);
-            specByteClasses.put(spec, byteClasses);
-            if (byteClasses != null) {
-                if (!byteClassIds.containsKey(byteClasses)) {
-                    byteClassIds.put(byteClasses, byteClassIds.size());
+            requiredByteClasses.put(spec, byteClasses);
+            if (byteClasses != null && !availableByteClasses.contains(byteClasses)) {
+                availableByteClasses.add(byteClasses);
+            }
+        }
+        for (var spec : allSpecs()) {
+            ByteClasses required = requiredByteClasses.get(spec);
+            ByteClasses selected = required;
+            if (required != null) {
+                for (ByteClasses candidate : availableByteClasses) {
+                    if (!candidate.equals(required) && candidate.isRefinementOf(required)
+                            && (selected == required || candidate.byteClassCount < selected.byteClassCount)) {
+                        selected = candidate;
+                    }
+                }
+            }
+            specByteClasses.put(spec, selected);
+            if (selected != null) {
+                if (!byteClassIds.containsKey(selected)) {
+                    byteClassIds.put(selected, byteClassIds.size());
                 }
                 spec.compilationPolicy.useByteClassesForAllStates = true;
             }

@@ -18,6 +18,28 @@ class ByteClasses {
         this.byteClassCount = byteClassCount;
     }
 
+    /**
+     * Whether this partition is at least as fine as {@code other}, meaning every class here is contained in one
+     * class of {@code other}. A finer partition is valid for a DFA whose own partition is {@code other}.
+     */
+    boolean isRefinementOf(ByteClasses other) {
+        if (byteClassCount < other.byteClassCount) {
+            return false;
+        }
+        int[] mapping = new int[byteClassCount];
+        Arrays.fill(mapping, -1);
+        for (int i = 0; i <= DFA.MAX_CHAR_FOR_BYTECLASSES; i++) {
+            int fine = ranges[i] & 0xFF;
+            int coarse = other.ranges[i] & 0xFF;
+            if (mapping[fine] == -1) {
+                mapping[fine] = coarse;
+            } else if (mapping[fine] != coarse) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
