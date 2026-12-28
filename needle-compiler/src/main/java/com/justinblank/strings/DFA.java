@@ -21,6 +21,7 @@ class DFA {
     private List<DFA> states;
     private int[] cachedBackwardsDistances;
     private int backwardsIndexOffset;
+    private boolean backwardsSuffixRooted;
     private List<Pair<CharRange, DFA>> transitions = new ArrayList<>();
 
     static DFA root(boolean accepting) {
@@ -1033,7 +1034,15 @@ class DFA {
         return root.backwardsIndexOffset;
     }
 
+    boolean isBackwardsSuffixRooted() {
+        return root.backwardsSuffixRooted;
+    }
+
     DFA copyWithRoot(DFA startState) {
+        return copyWithRoot(startState, false);
+    }
+
+    DFA copyWithRoot(DFA startState, boolean backwardsSuffixRooted) {
         Set<DFA> reachable = new HashSet<>();
         Deque<DFA> pending = new ArrayDeque<>();
         reachable.add(startState);
@@ -1065,6 +1074,7 @@ class DFA {
                 copy.addTransition(transition.getLeft(), copies.get(transition.getRight()));
             }
         }
+        newRoot.backwardsSuffixRooted = backwardsSuffixRooted;
         return newRoot;
     }
 

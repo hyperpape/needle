@@ -1136,6 +1136,15 @@ class DFAClassBuilder extends ClassBuilder {
         });
     }
 
+    private static DFA postSuffixState(FindMethodSpec spec) {
+        if (spec.dfa.isBackwardsSuffixRooted()) {
+            return spec.dfa;
+        }
+        var suffix = spec.compilationPolicy.getSuffix().orElseThrow();
+        return spec.dfa.after(StringUtils.reverse(suffix)).orElseThrow(
+                () -> new IllegalStateException("No DFA state available after consuming suffix. This should be impossible"));
+    }
+
     /**
      * Emits the suffix-driven search, used when the shared suffix can occur in a match only as the match's final
      * characters. Occurrences of the suffix are examined left to right; for each, a backwards scan with the reversed
@@ -1152,8 +1161,7 @@ class DFAClassBuilder extends ClassBuilder {
      */
     private Method createSuffixDrivenIndexMethod(FindMethodSpec spec) {
         var suffix = spec.compilationPolicy.getSuffix().orElseThrow();
-        var postSuffixState = spec.dfa.after(StringUtils.reverse(suffix)).orElseThrow(
-                () -> new IllegalStateException("No DFA state available after consuming suffix. This should be impossible"));
+        var postSuffixState = postSuffixState(spec);
         int postSuffixStateNumber = postSuffixState.getStateNumber();
         boolean postSuffixAccepting = postSuffixState.isAccepting();
 
@@ -1226,8 +1234,7 @@ class DFAClassBuilder extends ClassBuilder {
      */
     private Method createRelaxedSuffixDrivenIndexMethod(FindMethodSpec spec) {
         var suffix = spec.compilationPolicy.getSuffix().orElseThrow();
-        var postSuffixState = spec.dfa.after(StringUtils.reverse(suffix)).orElseThrow(
-                () -> new IllegalStateException("No DFA state available after consuming suffix. This should be impossible"));
+        var postSuffixState = postSuffixState(spec);
         int postSuffixStateNumber = postSuffixState.getStateNumber();
         boolean postSuffixAccepting = postSuffixState.isAccepting();
 

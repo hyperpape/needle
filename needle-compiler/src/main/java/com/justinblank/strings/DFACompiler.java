@@ -117,17 +117,22 @@ public class DFACompiler {
         FindMethodSpec suffixSearchFindMethodSpec = null;
         // If the suffix can only ever occur in a match as the final characters, we can do a fast match backwards from the suffix without searching forwards
         Optional<String> sharedSuffix = factorization.getSharedSuffix().filter(StringUtils::isNotEmpty);
+        Optional<DFA> postSuffixSearchState = sharedSuffix.flatMap(
+                suffix -> dfaReversedSearch.after(StringUtils.reverse(suffix)));
+        DFA suffixSearchDfa = postSuffixSearchState
+                .map(state -> dfaReversedSearch.copyWithRoot(state, true))
+                .orElse(dfaReversedSearch);
         boolean suffixOnlyAtMatchEnd = sharedSuffix.isPresent()
                 && !dfaReversedSearch.canHaveAsProperInfix(StringUtils.reverse(sharedSuffix.get()))
                 && !dfa.after(sharedSuffix.get()).map(postSuffix -> postSuffix.isAccepting() && !postSuffix.isTerminal()).orElse(false);
         if (factorization.getMaxLength().isEmpty() && suffixOnlyAtMatchEnd) {
-            suffixSearchFindMethodSpec = new FindMethodSpec(dfaReversedSearch, FindMethodSpec.SUFFIX_SEARCH, false, factorization, CharacterDistribution.DEFAULT);
+            suffixSearchFindMethodSpec = new FindMethodSpec(suffixSearchDfa, FindMethodSpec.SUFFIX_SEARCH, false, factorization, CharacterDistribution.DEFAULT);
         }
         FindMethodSpec relaxedSuffixFindMethodSpec = null;
         // A weaker condition is that from a suffix, scanning backwards will return the start of the match.
         if (suffixSearchFindMethodSpec == null && factorization.getMaxLength().isEmpty() && sharedSuffix.isPresent()
                 && !dfa.backwardsMatchFromSuffixCanMissEarlierMatches()) {
-            relaxedSuffixFindMethodSpec = new FindMethodSpec(dfaReversedSearch, FindMethodSpec.RELAXED_SUFFIX_SEARCH, false, factorization, CharacterDistribution.DEFAULT);
+            relaxedSuffixFindMethodSpec = new FindMethodSpec(suffixSearchDfa, FindMethodSpec.RELAXED_SUFFIX_SEARCH, false, factorization, CharacterDistribution.DEFAULT);
         }
         if (suffixSearchFindMethodSpec == null && relaxedSuffixFindMethodSpec == null) {
             DFA transducerRoot = dfaReversed;

@@ -131,6 +131,14 @@ class BackwardsDistanceTransducerTest {
     }
 
     @Test
+    void suffixSearchDfaIsPrunedToStatesReachableAfterSuffix() {
+        DFA suffixDfa = DFACompiler.buildDFAs("\\s+[Ss]herlock", CompilerOptions.defaultOptions())
+                .suffixSearchFindMethodSpec.dfa;
+        assertTrue(suffixDfa.isBackwardsSuffixRooted());
+        assertEquals(3, suffixDfa.statesCount());
+    }
+
+    @Test
     void emitsBackwardsDistanceTableInsteadOfTailLiteralConstants() throws Exception {
         Pattern pattern = compile("Sherlock|Holmes", 0);
         Class<?> matcherClass = pattern.matcher("").getClass();

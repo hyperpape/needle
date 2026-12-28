@@ -32,9 +32,13 @@
    - Support range-labeled mandatory edges, multi-edge cuts/separators, and multiple anchors.
    - Tradeoff: more complex graph analysis and compile-time cost for runtime speed.
 
-7. **Apply reduction to suffix-driven search DFAs (future)**
-   - Reduce `dfaReversedSearch` used by suffix and relaxed-suffix searches.
-   - Tradeoff: those methods have different scan semantics and need careful correctness work.
+7. **Apply reduction to suffix-driven search DFAs (implemented)**
+   - Re-root `dfaReversedSearch` at the post-suffix state and prune states unreachable from it for suffix and
+     relaxed-suffix searches.
+   - Gain: smaller emitted state tables and classfiles; no change to the number of scanned characters.
+   - Example: `\s+[Ss]herlock` suffix search DFA drops from 10 states to 3.
+   - Tradeoff: those methods retain language-preserving behavior only; pre-acceptance don't-care merging is not
+     applied because arbitrary suffix occurrences may not be matches.
 
 8. **Structural regex hints (future)**
    - Use AST information such as trailing literals and required factors when factorization is incomplete.
