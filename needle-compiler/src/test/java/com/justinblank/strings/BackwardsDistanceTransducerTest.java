@@ -150,6 +150,34 @@ class BackwardsDistanceTransducerTest {
     }
 
     @Test
+    void outputCutSeekMatchesJdk() {
+        String regex = "\\s[a-zA-Z]{0,12}ing\\s?";
+        assertSameSpansAsJdk(regex, "xx ing yy", 0);
+        assertSameSpansAsJdk(regex, "xx ing yy ing", 0);
+        assertSameSpansAsJdk(regex, " ing x", 0);
+        assertSameSpansAsJdk(regex, "  ing  ", 0);
+        assertSameSpansAsJdk(regex, "x abcing y", 0);
+        assertSameSpansAsJdk(regex, " abcdefghijkl", 0);
+        assertSameSpansAsJdk(regex, " aaaaaaaaaaaain g", 0);
+        assertSameSpansAsJdk(regex, "ing", 0);
+        assertSameSpansAsJdk(regex, " inginging", 0);
+    }
+
+    @Test
+    void discoversOutputCutSeekForLeadingCharacterClass() {
+        DFA dfa = DFACompiler.buildDFAs("\\s[a-zA-Z]{0,12}ing\\s?", CompilerOptions.defaultOptions())
+                .reversedFindMethodSpec.dfa;
+        BackwardsSeekPlan plan = dfa.backwardsSeekPlan();
+        assertTrue(plan != null && plan.isOutputSeek());
+        assertEquals(3, plan.minimumOffset);
+        assertEquals(0, plan.outputDistance);
+        assertEquals(2, plan.seekRanges.size());
+        assertTrue(plan.seekRanges.get(0).inRange('\t'));
+        assertTrue(plan.seekRanges.get(0).inRange('\r'));
+        assertTrue(plan.seekRanges.get(1).inRange(' '));
+    }
+
+    @Test
     void suffixSearchDfaIsPrunedToStatesReachableAfterSuffix() {
         DFA suffixDfa = DFACompiler.buildDFAs("\\s+[Ss]herlock", CompilerOptions.defaultOptions())
                 .suffixSearchFindMethodSpec.dfa;

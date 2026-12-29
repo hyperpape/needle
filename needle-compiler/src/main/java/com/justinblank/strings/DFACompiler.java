@@ -155,14 +155,18 @@ public class DFACompiler {
                     backwardsIndexOffset = suffixOffset;
                 }
             }
+            BackwardsSeekPlan outputSeekPlan = BackwardsSeekPlan.analyzeOutputCut(transducerRoot);
             dfaReversed = transducerRoot.buildBackwardsTransducer(transducerStart, backwardsIndexOffset);
             BackwardsSeekPlan seekPlan = BackwardsSeekPlan.analyze(dfaReversed);
             if (seekPlan != null && seekPlan.sourceState != 0) {
                 int sourceState = seekPlan.sourceState;
                 dfaReversed = dfaReversed.rerootBackwardsTransducer(sourceState);
                 dfaReversed = dfaReversed.buildBackwardsTransducer(dfaReversed, backwardsIndexOffset);
-                seekPlan = new BackwardsSeekPlan(0, seekPlan.seekRanges, seekPlan.escapeWhenInRanges);
+                seekPlan = BackwardsSeekPlan.startState(0, seekPlan.seekRanges, seekPlan.escapeWhenInRanges);
                 seekPlan.rerooted = true;
+            }
+            if (outputSeekPlan != null) {
+                seekPlan = outputSeekPlan;
             }
             dfaReversed.setBackwardsSeekPlan(seekPlan);
         }

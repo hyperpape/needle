@@ -903,6 +903,19 @@ class DFAClassBuilder extends ClassBuilder {
         } else {
             method.set(MatchingVars.STATE, 0);
         }
+        if (backwardsSeek != null && backwardsSeek.isOutputSeek()) {
+            if (backwardsSeek.minimumOffset != 0) {
+                method.set(MatchingVars.INDEX, sub(read(MatchingVars.INDEX), literal(backwardsSeek.minimumOffset)));
+            }
+            Expression seekCondition = characterInRanges(backwardsSeek.seekRanges);
+            method.loop(gte(read(MatchingVars.INDEX), read(MatchingVars.LENGTH)), List.of(
+                    set(MatchingVars.CHAR, DFAMethodComponents.readChar()),
+                    cond(seekCondition).withBody(returnValue(sub(read(MatchingVars.INDEX), literal(backwardsSeek.outputDistance)))),
+                    set(MatchingVars.INDEX, sub(read(MatchingVars.INDEX), 1))
+            ));
+            method.returnValue(read(MatchingVars.LAST_MATCH));
+            return method;
+        }
         if (backwardsSeek == null || !backwardsSeek.rerooted) {
             emitBackwardsDistancePreCheck(method);
         }

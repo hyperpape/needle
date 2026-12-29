@@ -8,21 +8,45 @@ import java.util.Deque;
 import java.util.List;
 
 /**
- * A dominating state in the backwards transducer whose outgoing non-self-loop transitions have labels that do not
- * occur on any path before that state. Scanning backwards for any of those labels and then resuming from the state
- * skips the preceding portion of the transducer.
+ * A seek plan for the backwards scan. A plan either seeks to a dominating state in the backwards transducer and
+ * resumes the state machine there, or seeks to a cut of transitions entering terminal output states and returns the
+ * match start directly.
  */
 final class BackwardsSeekPlan {
 
+    enum Kind {
+        START_STATE,
+        OUTPUT
+    }
+
+    final Kind kind;
     final int sourceState;
     final List<CharRange> seekRanges;
     final boolean escapeWhenInRanges;
+    final int minimumOffset;
+    final int outputDistance;
     boolean rerooted;
 
-    BackwardsSeekPlan(int sourceState, List<CharRange> seekRanges, boolean escapeWhenInRanges) {
+    private BackwardsSeekPlan(Kind kind, int sourceState, List<CharRange> seekRanges, boolean escapeWhenInRanges,
+                              int minimumOffset, int outputDistance) {
+        this.kind = kind;
         this.sourceState = sourceState;
         this.seekRanges = seekRanges;
         this.escapeWhenInRanges = escapeWhenInRanges;
+        this.minimumOffset = minimumOffset;
+        this.outputDistance = outputDistance;
+    }
+
+    static BackwardsSeekPlan startState(int sourceState, List<CharRange> seekRanges, boolean escapeWhenInRanges) {
+        return new BackwardsSeekPlan(Kind.START_STATE, sourceState, seekRanges, escapeWhenInRanges, 0, -1);
+    }
+
+    static BackwardsSeekPlan output(List<CharRange> seekRanges, int minimumOffset, int outputDistance) {
+        return new BackwardsSeekPlan(Kind.OUTPUT, 0, seekRanges, true, minimumOffset, outputDistance);
+    }
+
+    boolean isOutputSeek() {
+        return kind == Kind.OUTPUT;
     }
 
     static BackwardsSeekPlan analyze(DFA dfa) {
@@ -90,16 +114,123 @@ final class BackwardsSeekPlan {
                 List<CharRange> normalizedExits = normalizeRanges(exitRanges);
                 List<CharRange> normalizedSelfLoops = normalizeRanges(selfLoopRanges);
                 if (normalizedExits.size() <= normalizedSelfLoops.size()) {
-                    return new BackwardsSeekPlan(0, normalizedExits, true);
+                    return BackwardsSeekPlan.startState(0, normalizedExits, true);
                 }
-                return new BackwardsSeekPlan(0, normalizedSelfLoops, false);
+                return BackwardsSeekPlan.startState(0, normalizedSelfLoops, false);
             }
             if (hasRangesBeforeState(states, source, exitRanges)) {
                 continue;
             }
-            return new BackwardsSeekPlan(source, normalizeRanges(exitRanges), true);
+            return BackwardsSeekPlan.startState(source, normalizeRanges(exitRanges), true);
         }
         return null;
+    }
+
+    /**
+     * Analyzes an exact reversed DFA for a cut of edges entering accepting sink states. Every accepting path ends at
+     * one of those sinks. If the final cut labels do not occur on transitions after skipping the minimum number of
+     * characters before the cut, a backwards scan for those labels finds the match start directly.
+     */
+    static BackwardsSeekPlan analyzeOutputCut(DFA dfa) {
+        if (dfa.isAccepting()) {
+            return null;
+        }
+        List<DFA> states = dfa.allStates();
+        int n = states.size();
+        boolean[] acceptingSink = new boolean[n];
+        boolean hasAccepting = false;
+        for (int i = 0; i < n; i++) {
+            DFA state = states.get(i);
+            if (state.isAccepting()) {
+                hasAccepting = true;
+                if (!state.getTransitions().isEmpty()) {
+                    return null;
+                }
+                acceptingSink[i] = true;
+            }
+        }
+        if (!hasAccepting) {
+            return null;
+        }
+
+        int[] depth = new int[n];
+        Arrays.fill(depth, -1);
+        Deque<DFA> queue = new ArrayDeque<>();
+        depth[0] = 0;
+        queue.add(states.get(0));
+        while (!queue.isEmpty()) {
+            DFA state = queue.poll();
+            int sourceNumber = state.getStateNumber();
+            for (var transition : state.getTransitions()) {
+                DFA target = transition.getRight();
+                int targetNumber = target.getStateNumber();
+                if (depth[targetNumber] == -1) {
+                    depth[targetNumber] = depth[sourceNumber] + 1;
+                    queue.add(target);
+                }
+            }
+        }
+
+        List<CharRange> cutRanges = new ArrayList<>();
+        int minimumSourceDepth = Integer.MAX_VALUE;
+        for (DFA state : states) {
+            int sourceNumber = state.getStateNumber();
+            if (depth[sourceNumber] < 0) {
+                continue;
+            }
+            for (var transition : state.getTransitions()) {
+                if (acceptingSink[transition.getRight().getStateNumber()]) {
+                    cutRanges.add(transition.getLeft());
+                    minimumSourceDepth = Math.min(minimumSourceDepth, depth[sourceNumber]);
+                }
+            }
+        }
+        if (cutRanges.isEmpty() || minimumSourceDepth == Integer.MAX_VALUE) {
+            return null;
+        }
+        List<CharRange> normalizedCutRanges = normalizeRanges(cutRanges);
+
+        boolean[] atDepth = new boolean[n];
+        atDepth[0] = true;
+        for (int step = 0; step < minimumSourceDepth; step++) {
+            boolean[] next = new boolean[n];
+            for (int i = 0; i < n; i++) {
+                if (!atDepth[i]) {
+                    continue;
+                }
+                for (var transition : states.get(i).getTransitions()) {
+                    next[transition.getRight().getStateNumber()] = true;
+                }
+            }
+            atDepth = next;
+        }
+
+        boolean[] reachable = new boolean[n];
+        Deque<DFA> remaining = new ArrayDeque<>();
+        for (int i = 0; i < n; i++) {
+            if (atDepth[i]) {
+                reachable[i] = true;
+                remaining.add(states.get(i));
+            }
+        }
+        while (!remaining.isEmpty()) {
+            DFA state = remaining.poll();
+            for (var transition : state.getTransitions()) {
+                if (acceptingSink[transition.getRight().getStateNumber()]) {
+                    continue;
+                }
+                if (overlapsAny(transition.getLeft(), normalizedCutRanges)) {
+                    return null;
+                }
+                DFA target = transition.getRight();
+                int targetNumber = target.getStateNumber();
+                if (!reachable[targetNumber]) {
+                    reachable[targetNumber] = true;
+                    remaining.add(target);
+                }
+            }
+        }
+        return BackwardsSeekPlan.output(normalizedCutRanges, minimumSourceDepth, 0);
     }
 
     private static boolean dominatesTerminals(List<DFA> states, boolean[] terminal, int source) {
