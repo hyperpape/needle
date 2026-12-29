@@ -24,13 +24,22 @@
    - Separate pre- and post-acceptance state layers so each phase can minimize independently.
    - Tradeoff: possible state duplication and runtime phase/mode handling; uncertain net win.
 
-5. **Re-root and prune after seek selection (future)**
-   - Drop states before the chosen seek edge once the runtime entry is known.
-   - Tradeoff: state remapping/byte-class interaction.
+5. **Re-root and prune after seek selection (implemented)**
+   - Re-root the backwards transducer at the chosen seek source state, drop unreachable states, and re-minimize.
+   - Gain: removes states before the seek source from the emitted transducer.
+   - Example: `b.*\da*` has a single dominating `b` edge from state 1; re-rooting drops state 0 and reduces the
+     transducer from 3 states to 2.
+   - Tradeoff: state remapping preserves cached distances and re-runs minimization once.
 
-6. **Generalized seek/dominator analysis (future)**
-   - Support range-labeled mandatory edges, multi-edge cuts/separators, and multiple anchors.
-   - Tradeoff: more complex graph analysis and compile-time cost for runtime speed.
+6. **Generalized seek/dominator analysis (implemented for single-state cuts)**
+   - Analyze dominating states along an accepting path, with a cut consisting of all non-self-loop transitions
+     leaving a state, merged into normalized character ranges.
+   - Gain: finds deeper seek sources when a state has several exit ranges, enabling option 5 to prune more states.
+   - Example: `[abc][ce]*ed{1,3}` cannot use a single dominating edge; its dominating state 1 has exit union
+     `[a-c]`, and re-rooting there reduces 4 states to 3. `[cd][acd]\w*\d` similarly drops from 4 to 3 using
+     exit ranges `[a]` and `[c-d]`.
+   - Tradeoff: dominance checks run per state on the accepting path, and generated seek conditions may test a small
+     union of ranges.
 
 7. **Apply reduction to suffix-driven search DFAs (implemented)**
    - Re-root `dfaReversedSearch` at the post-suffix state and prune states unreachable from it for suffix and
@@ -78,6 +87,9 @@ Options 1-3 are implemented in `DFA.buildBackwardsTransducer`:
   keeps it at 3 states instead of 4.
 - `\s+[Ss]herlock`: currently uses the suffix-driven search path with a 10-state reversed search DFA although only 3
   states are reachable from the suffix entry; this motivates option 7.
+- Generalized seek plus re-root examples: `b.*\da*` reduces 3 -> 2 states; `[abc][ce]*ed{1,3}` reduces 4 -> 3
+  states (old single-edge seek chose the root, while the multi-exit cut finds state 1); `[cd][acd]\w*\d` reduces
+  4 -> 3 states.
 - Stress benchmarks live in `benchmarks/src/main/java/com/justinblank/strings/BackwardsTransducerBenchmark.java`:
   `adversarialColoring`, `overlappingSuffix`, `longMandatoryLiteral`, `longSuffixBranches`, `literalUnion`,
   `denseVariableLength`, and `suffixSearch`.

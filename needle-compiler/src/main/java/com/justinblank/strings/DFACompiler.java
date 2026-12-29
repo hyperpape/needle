@@ -156,6 +156,15 @@ public class DFACompiler {
                 }
             }
             dfaReversed = transducerRoot.buildBackwardsTransducer(transducerStart, backwardsIndexOffset);
+            BackwardsSeekPlan seekPlan = BackwardsSeekPlan.analyze(dfaReversed);
+            if (seekPlan != null && seekPlan.sourceState != 0) {
+                int sourceState = seekPlan.sourceState;
+                dfaReversed = dfaReversed.rerootBackwardsTransducer(sourceState);
+                dfaReversed = dfaReversed.buildBackwardsTransducer(dfaReversed, backwardsIndexOffset);
+                seekPlan = new BackwardsSeekPlan(0, seekPlan.seekRanges, seekPlan.escapeWhenInRanges);
+                seekPlan.rerooted = true;
+            }
+            dfaReversed.setBackwardsSeekPlan(seekPlan);
         }
         var reversedFindMethodSpec = new FindMethodSpec(dfaReversed, FindMethodSpec.BACKWARDS, false, factorization, CharacterDistribution.DEFAULT);
         return new DFAs(forwardFindMethodSpec, reversedFindMethodSpec, containedInFindMethodSpec, dfaSearchFindMethodSpec, suffixSearchFindMethodSpec, relaxedSuffixFindMethodSpec, factorization, lengthFilter,

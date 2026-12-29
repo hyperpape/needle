@@ -66,7 +66,13 @@ class BackwardsDistanceTransducerTest {
             "[a-z]*bear((ac)+|(ab)+), xbearabacab",
             "[a-z]*bear((ac)+|(ab)+), zzzbearabababacacac",
             "qar|qqxr|qqas|qbs|qqct|qyt|qqbu|qcu, xxqqxrqqasyy",
-            "qar|qqxr|qqas|qbs|qqct|qyt|qqbu|qcu, qcuqqbert"
+            "qar|qqxr|qqas|qbs|qqct|qyt|qqbu|qcu, qcuqqbert",
+            "b.*\\da*, xxbzz1aa",
+            "b.*\\da*, b1a",
+            "'[abc][ce]*ed{1,3}', xxacedde",
+            "'[abc][ce]*ed{1,3}', cced",
+            "[cd][acd]\\w*\\d, ccd12",
+            "c[ade]\\w*\\d, cade12"
     })
     void matchesJdk(String regex, String input) {
         assertSameSpansAsJdk(regex, input, 0);
@@ -128,6 +134,19 @@ class BackwardsDistanceTransducerTest {
         Class<?> matcherClass = compile("anywhere|somewhere", 0).matcher("").getClass();
         assertThrows(NoSuchMethodException.class,
                 () -> matcherClass.getDeclaredMethod("wasAcceptedBackwards", int.class));
+    }
+
+    @Test
+    void seekRerootPrunesStatesBeforeSeekSource() {
+        var options = CompilerOptions.defaultOptions();
+        DFA singleEdgeReroot = DFACompiler.buildDFAs("b.*\\da*", options).reversedFindMethodSpec.dfa;
+        assertEquals(2, singleEdgeReroot.statesCount());
+
+        DFA multiExitReroot = DFACompiler.buildDFAs("[abc][ce]*ed{1,3}", options).reversedFindMethodSpec.dfa;
+        assertEquals(3, multiExitReroot.statesCount());
+
+        DFA rangeExitReroot = DFACompiler.buildDFAs("[cd][acd]\\w*\\d", options).reversedFindMethodSpec.dfa;
+        assertEquals(3, rangeExitReroot.statesCount());
     }
 
     @Test

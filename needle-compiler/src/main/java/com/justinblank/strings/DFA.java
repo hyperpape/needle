@@ -22,6 +22,7 @@ class DFA {
     private int[] cachedBackwardsDistances;
     private int backwardsIndexOffset;
     private boolean backwardsSuffixRooted;
+    private BackwardsSeekPlan backwardsSeekPlan;
     private List<Pair<CharRange, DFA>> transitions = new ArrayList<>();
 
     static DFA root(boolean accepting) {
@@ -1074,6 +1075,63 @@ class DFA {
                 copy.addTransition(transition.getLeft(), copies.get(transition.getRight()));
             }
         }
+        newRoot.backwardsSuffixRooted = backwardsSuffixRooted;
+        return newRoot;
+    }
+
+    BackwardsSeekPlan backwardsSeekPlan() {
+        return root.backwardsSeekPlan;
+    }
+
+    void setBackwardsSeekPlan(BackwardsSeekPlan plan) {
+        root.backwardsSeekPlan = plan;
+    }
+
+    DFA rerootBackwardsTransducer(int newRootStateNumber) {
+        int[] oldDistances = distancesToAccepting();
+        List<DFA> oldStates = allStates();
+        DFA startState = oldStates.get(newRootStateNumber);
+        Set<DFA> reachable = new HashSet<>();
+        Deque<DFA> pending = new ArrayDeque<>();
+        reachable.add(startState);
+        pending.add(startState);
+        while (!pending.isEmpty()) {
+            DFA state = pending.poll();
+            for (var transition : state.getTransitions()) {
+                DFA target = transition.getRight();
+                if (reachable.add(target)) {
+                    pending.add(target);
+                }
+            }
+        }
+        DFA newRoot = DFA.root(startState.isAccepting());
+        Map<DFA, DFA> copies = new HashMap<>();
+        copies.put(startState, newRoot);
+        int nextStateNumber = 1;
+        for (DFA state : oldStates) {
+            if (state != startState && reachable.contains(state)) {
+                copies.put(state, new DFA(newRoot, state.isAccepting(), nextStateNumber++));
+            }
+        }
+        int[] newDistances = new int[nextStateNumber];
+        newDistances[0] = oldDistances[startState.stateNumber];
+        for (DFA state : oldStates) {
+            if (state != startState && reachable.contains(state)) {
+                DFA copy = copies.get(state);
+                newDistances[copy.stateNumber] = oldDistances[state.stateNumber];
+            }
+        }
+        for (DFA state : oldStates) {
+            if (!reachable.contains(state)) {
+                continue;
+            }
+            DFA copy = copies.get(state);
+            for (var transition : state.getTransitions()) {
+                copy.addTransition(transition.getLeft(), copies.get(transition.getRight()));
+            }
+        }
+        newRoot.cachedBackwardsDistances = newDistances;
+        newRoot.backwardsIndexOffset = backwardsIndexOffset;
         newRoot.backwardsSuffixRooted = backwardsSuffixRooted;
         return newRoot;
     }

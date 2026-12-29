@@ -860,150 +860,6 @@ class DFAClassBuilder extends ClassBuilder {
         return set(DFAClassBuilder.BYTE_CLASS_FIELD, byteClassLookup);
     }
 
-    private static final class BackwardsSeek {
-        boolean edgeSeek;
-        int sourceState;
-        char seekChar;
-        final List<CharRange> selfLoopRanges = new ArrayList<>();
-    }
-
-    private static BackwardsSeek backwardsSeek(FindMethodSpec spec) {
-        DFA dfa = spec.dfa;
-        int[] distances = dfa.distancesToAccepting();
-        if (dfa.isAccepting() || distances[0] >= 0) {
-            return null;
-        }
-        var edgeSeek = findDominatingEdgeSeek(dfa, distances);
-        if (edgeSeek != null) {
-            return edgeSeek;
-        }
-        var seek = new BackwardsSeek();
-        boolean hasExit = false;
-        for (var transition : dfa.getTransitions()) {
-            if (transition.getRight().getStateNumber() == 0) {
-                seek.selfLoopRanges.add(transition.getLeft());
-            } else {
-                hasExit = true;
-            }
-        }
-        if (seek.selfLoopRanges.isEmpty() || !hasExit) {
-            return null;
-        }
-        return seek;
-    }
-
-    private static BackwardsSeek findDominatingEdgeSeek(DFA dfa, int[] distances) {
-        var states = dfa.allStates();
-        var reachable = reachableStates(dfa, -1, -1);
-        int bestSource = -1;
-        char bestChar = 0;
-        int bestDepth = -1;
-        int[] depths = shortestDepths(dfa);
-        for (DFA state : states) {
-            if (!reachable[state.getStateNumber()]) {
-                continue;
-            }
-            var transitions = state.getTransitions();
-            for (int i = 0; i < transitions.size(); i++) {
-                var transition = transitions.get(i);
-                if (!transition.getLeft().isSingleCharRange()) {
-                    continue;
-                }
-                char c = transition.getLeft().getStart();
-                var beforeEdge = reachableStates(dfa, state.getStateNumber(), i);
-                if (!beforeEdge[state.getStateNumber()]) {
-                    continue;
-                }
-                boolean reachesTerminalWithoutEdge = false;
-                for (int s = 0; s < beforeEdge.length; s++) {
-                    if (beforeEdge[s] && (states.get(s).isAccepting() || distances[s] >= 0)) {
-                        reachesTerminalWithoutEdge = true;
-                        break;
-                    }
-                }
-                if (reachesTerminalWithoutEdge) {
-                    continue;
-                }
-                boolean duplicateCharBeforeEdge = false;
-                for (int s = 0; s < states.size() && !duplicateCharBeforeEdge; s++) {
-                    if (!beforeEdge[s]) {
-                        continue;
-                    }
-                    var stateTransitions = states.get(s).getTransitions();
-                    for (int j = 0; j < stateTransitions.size(); j++) {
-                        if (s == state.getStateNumber() && j == i) {
-                            continue;
-                        }
-                        if (stateTransitions.get(j).getLeft().inRange(c)) {
-                            duplicateCharBeforeEdge = true;
-                            break;
-                        }
-                    }
-                }
-                if (duplicateCharBeforeEdge) {
-                    continue;
-                }
-                int depth = depths[state.getStateNumber()];
-                if (depth > bestDepth) {
-                    bestDepth = depth;
-                    bestSource = state.getStateNumber();
-                    bestChar = c;
-                }
-            }
-        }
-        if (bestSource == -1) {
-            return null;
-        }
-        var seek = new BackwardsSeek();
-        seek.edgeSeek = true;
-        seek.sourceState = bestSource;
-        seek.seekChar = bestChar;
-        return seek;
-    }
-
-    private static boolean[] reachableStates(DFA dfa, int ignoredSource, int ignoredTransitionIndex) {
-        var states = dfa.allStates();
-        boolean[] reachable = new boolean[states.size()];
-        ArrayDeque<DFA> queue = new ArrayDeque<>();
-        reachable[0] = true;
-        queue.add(states.get(0));
-        while (!queue.isEmpty()) {
-            DFA state = queue.poll();
-            var transitions = state.getTransitions();
-            for (int i = 0; i < transitions.size(); i++) {
-                if (state.getStateNumber() == ignoredSource && i == ignoredTransitionIndex) {
-                    continue;
-                }
-                DFA target = transitions.get(i).getRight();
-                if (!reachable[target.getStateNumber()]) {
-                    reachable[target.getStateNumber()] = true;
-                    queue.add(target);
-                }
-            }
-        }
-        return reachable;
-    }
-
-    private static int[] shortestDepths(DFA dfa) {
-        var states = dfa.allStates();
-        int[] depths = new int[states.size()];
-        Arrays.fill(depths, -1);
-        ArrayDeque<DFA> queue = new ArrayDeque<>();
-        depths[0] = 0;
-        queue.add(states.get(0));
-        while (!queue.isEmpty()) {
-            DFA state = queue.poll();
-            for (var transition : state.getTransitions()) {
-                int target = transition.getRight().getStateNumber();
-                if (depths[target] == -1) {
-                    depths[target] = depths[state.getStateNumber()] + 1;
-                    queue.add(transition.getRight());
-                }
-            }
-        }
-        return depths;
-    }
-
     private Method createIndexMethodReversed(FindMethodSpec spec, DFA forwardDFA) {
         var simpleReverseMethod = generateSingleCharacterReverseScan(spec, forwardDFA);
         if (simpleReverseMethod.isPresent()) {
@@ -1011,7 +867,7 @@ class DFAClassBuilder extends ClassBuilder {
         }
         // We're overriding the meaning of the length variable, here it refers to the starting point of the backwards
         // match
-        var backwardsSeek = backwardsSeek(spec);
+        var backwardsSeek = spec.dfa.backwardsSeekPlan();
         var vars = new MatchingVars(5, 1, 3, 2, 4);
         var varIndex = 6;
         vars.setLastMatchVar(varIndex++);
@@ -1047,30 +903,25 @@ class DFAClassBuilder extends ClassBuilder {
         } else {
             method.set(MatchingVars.STATE, 0);
         }
-        if (hasBackwardsDistanceConstant) {
-            Expression distance = backwardsDistance();
-            Expression start = sub(plus(read(MatchingVars.INDEX), 1), distance);
-            method.cond(and(noBackwardsMatch(), and(gte(distance, literal(0)), gte(start, read(MatchingVars.LENGTH)))))
-                    .withBody(returnValue(start));
+        if (backwardsSeek == null || !backwardsSeek.rerooted) {
+            emitBackwardsDistancePreCheck(method);
         }
         if (backwardsSeek != null) {
-            if (backwardsSeek.edgeSeek) {
-                method.loop(gte(read(MatchingVars.INDEX), read(MatchingVars.LENGTH)), List.of(
-                        set(MatchingVars.CHAR, DFAMethodComponents.readChar()),
-                        cond(eq(read(MatchingVars.CHAR), literal((int) backwardsSeek.seekChar))).withBody(escape()),
-                        set(MatchingVars.INDEX, sub(read(MatchingVars.INDEX), 1))
-                ));
-                if (backwardsSeek.sourceState != 0) {
-                    method.set(MatchingVars.STATE, backwardsSeek.sourceState);
-                }
-            } else {
-                Expression selfLoop = selfLoopCondition(backwardsSeek.selfLoopRanges);
-                method.loop(gte(read(MatchingVars.INDEX), read(MatchingVars.LENGTH)), List.of(
-                        set(MatchingVars.CHAR, DFAMethodComponents.readChar()),
-                        cond(not(selfLoop)).withBody(escape()),
-                        set(MatchingVars.INDEX, sub(read(MatchingVars.INDEX), 1))
-                ));
+            Expression seekCondition = characterInRanges(backwardsSeek.seekRanges);
+            if (!backwardsSeek.escapeWhenInRanges) {
+                seekCondition = not(seekCondition);
             }
+            method.loop(gte(read(MatchingVars.INDEX), read(MatchingVars.LENGTH)), List.of(
+                    set(MatchingVars.CHAR, DFAMethodComponents.readChar()),
+                    cond(seekCondition).withBody(escape()),
+                    set(MatchingVars.INDEX, sub(read(MatchingVars.INDEX), 1))
+            ));
+            if (backwardsSeek.sourceState != 0) {
+                method.set(MatchingVars.STATE, backwardsSeek.sourceState);
+            }
+        }
+        if (backwardsSeek != null && backwardsSeek.rerooted) {
+            emitBackwardsDistancePreCheck(method);
         }
         method.loop(loopBoundary,
                 List.of(
@@ -1096,7 +947,16 @@ class DFAClassBuilder extends ClassBuilder {
         return method;
     }
 
-    private static Expression selfLoopCondition(List<CharRange> ranges) {
+    private void emitBackwardsDistancePreCheck(Method method) {
+        if (hasBackwardsDistanceConstant) {
+            Expression distance = backwardsDistance();
+            Expression start = sub(plus(read(MatchingVars.INDEX), 1), distance);
+            method.cond(and(noBackwardsMatch(), and(gte(distance, literal(0)), gte(start, read(MatchingVars.LENGTH)))))
+                    .withBody(returnValue(start));
+        }
+    }
+
+    private static Expression characterInRanges(List<CharRange> ranges) {
         Expression condition = null;
         for (CharRange range : ranges) {
             Expression rangeCondition = range.isSingleCharRange()
