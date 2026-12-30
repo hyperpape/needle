@@ -28,6 +28,22 @@ public class RegexTestSpecParser {
         return text.stream().filter(s -> !s.isBlank() && !s.startsWith("#")).map(String::trim).map(this::readCaptureSpec).collect(Collectors.toList());
     }
 
+    List<RegexTestSpec> readBackwardsTests() throws Exception {
+        var resource = this.getClass().getClassLoader().getResource("backwards.txt");
+        var text = Files.readAllLines(Path.of(resource.toURI()));
+        return text.stream().filter(s -> !s.isBlank() && !s.startsWith("#")).map(line -> {
+            String[] columns = line.split("\t", -1);
+            if (columns.length < 4 || columns.length > 5) {
+                throw new IllegalArgumentException("Expected 4 or 5 tab-separated columns: " + line);
+            }
+            int start = Integer.parseInt(columns[2]);
+            int end = Integer.parseInt(columns[3]);
+            RegexTestSpec.Flags flags = columns.length == 5 && !columns[4].isEmpty()
+                    ? new RegexTestSpec.Flags(Integer.parseInt(columns[4], 16)) : null;
+            return new RegexTestSpec(columns[0], columns[1], true, start, end, flags);
+        }).collect(Collectors.toList());
+    }
+
     List<IteratedMatchTestSpec> readIteratedMatchTests() throws Exception {
         var resource = this.getClass().getClassLoader().getResource("iteratedMatches.txt");
         var text = Files.readAllLines(Path.of(resource.toURI()));
