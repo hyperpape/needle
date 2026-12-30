@@ -164,6 +164,33 @@ class BackwardsDistanceTransducerTest {
     }
 
     @Test
+    void discoversOutputCutSeekWithPositiveRemainingDistance() {
+        var options = CompilerOptions.defaultOptions();
+        DFA sherlock = DFACompiler.buildDFAs("Sherlock\\s\\w{1,20}ed", options)
+                .reversedFindMethodSpec.dfa;
+        BackwardsSeekPlan sherlockPlan = sherlock.backwardsSeekPlan();
+        assertTrue(sherlockPlan != null && sherlockPlan.isOutputSeek());
+        assertEquals(1, sherlockPlan.minimumOffset);
+        assertEquals(8, sherlockPlan.outputDistance);
+        assertEquals(2, sherlockPlan.seekRanges.size());
+
+        DFA agency = DFACompiler.buildDFAs("the\\s\\w{1,20}\\sagency", options)
+                .reversedFindMethodSpec.dfa;
+        BackwardsSeekPlan agencyPlan = agency.backwardsSeekPlan();
+        assertTrue(agencyPlan != null && agencyPlan.isOutputSeek());
+        assertEquals(2, agencyPlan.minimumOffset);
+        assertEquals(3, agencyPlan.outputDistance);
+
+        DFA names = DFACompiler.buildDFAs("([Ss]herlock)|([Hh]olmes)", options)
+                .reversedFindMethodSpec.dfa;
+        BackwardsSeekPlan namesPlan = names.backwardsSeekPlan();
+        assertTrue(namesPlan != null && namesPlan.isOutputSeek());
+        assertEquals(4, namesPlan.minimumOffset);
+        assertEquals(1, namesPlan.outputDistance);
+        assertEquals(2, namesPlan.seekRanges.size());
+    }
+
+    @Test
     void discoversOutputCutSeekForLeadingCharacterClass() {
         DFA dfa = DFACompiler.buildDFAs("\\s[a-zA-Z]{0,12}ing\\s?", CompilerOptions.defaultOptions())
                 .reversedFindMethodSpec.dfa;

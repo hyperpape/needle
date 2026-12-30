@@ -58,16 +58,17 @@
 
 9. **Terminal-output cut seeks (implemented)**
    - Analyze the exact reversed DFA before partial minimization and determined-transition pruning.
-   - Find transitions entering accepting sink states, use their labels as the seek set, and compute the minimum depth
-     to a cut source. Starting the scan at that offset skips bounded suffix occurrences of the seek labels; then no
-     reachable non-cut edge may use a seek label before the cut.
-   - Gain: when the cut targets are accepting sinks, the scan returns the match start directly without running the
+   - Find transitions entering states with a uniform determined distance to acceptance, use their labels as the seek
+     set, and compute the minimum depth to a cut source. Starting the scan at that offset skips bounded suffix
+     occurrences of the seek labels; then no reachable non-cut edge may use a seek label before the cut.
+   - Gain: the scan returns the start directly (adjusted by the target remaining distance) without running the
      backwards transducer.
    - Example: `\s[a-zA-Z]{0,12}ing\s?` finds the leading `\s` cut; `minOffset = 3`, so it skips the optional
      trailing whitespace and scans backward for the leading whitespace. `Sherlock|Holmes|Watson|Irene|Adler|John|Baker`
-     discovers the cut on uppercase name initials.
-   - Tradeoff: requires accepting sinks and rejects patterns where seek labels appear again before the cut; bounded
-     prefix phases or arbitrary non-sink cuts are still unsupported.
+     discovers the cut on uppercase name initials. `Sherlock\s\w{1,20}ed` seeks for `\s` and returns
+     `separator - 8` using the determined distance of the fixed `Sherlock` prefix.
+   - Tradeoff: targets in a cut must share a determined distance and seek labels cannot reappear before the cut;
+     bounded prefix phases or arbitrary non-sink cuts are still unsupported.
 
 ## Implemented plan (options 1-3)
 
